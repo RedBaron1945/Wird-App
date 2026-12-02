@@ -46,7 +46,7 @@ const LINKED_SUPERVISORS: Record<string, SupervisorProfile> = {
     email: '',
     password: '',
     title: 'مشرف الحلقة',
-    circle: 'حلقة الإتقان القرآنية',
+    circle: '',
   },
 };
 
@@ -56,7 +56,7 @@ const LINKED_STUDENTS: Record<string, StudentProfile> = {
     name: 'أنمار أحمد',
     email: '',
     password: '',
-    circle: 'حلقة الإتقان القرآنية',
+    circle: '',
     currentSurah: 'سورة البقرة',
     target: {
       totalHifzPages: 20,
@@ -172,7 +172,7 @@ function normalizeStudentDoc(
     circle:
       typeof data.circle === 'string' && data.circle.trim()
         ? data.circle
-        : linked?.circle || 'حلقة الإتقان القرآنية',
+        : linked?.circle || '',
     currentSurah:
       typeof data.currentSurah === 'string' && data.currentSurah.trim()
         ? data.currentSurah
@@ -227,7 +227,7 @@ function normalizeSupervisorDoc(
     circle:
       typeof data.circle === 'string' && data.circle.trim()
         ? data.circle
-        : linked?.circle || 'حلقة الإتقان القرآنية',
+        : linked?.circle || '',
   };
 }
 

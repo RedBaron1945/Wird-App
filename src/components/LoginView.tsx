@@ -324,7 +324,7 @@ export function LoginView() {
               وَرَتِّلِ الْقُرْآنَ تَرْتِيلًا
             </p>
             <p className="font-sans text-[13px] font-normal text-[var(--wird-muted-dark)] tracking-normal">
-              © ٢٠٢٥ ورد — بوصلتك القرآنية
+              © ٢٠٢٦ ورد — بوصلتك القرآنية
             </p>
           </div>
         </aside>

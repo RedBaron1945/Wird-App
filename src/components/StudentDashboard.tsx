@@ -36,7 +36,6 @@ import {
   getWeekOffsetForDate,
   parseISODate,
 } from '../data/mockData';
-import { formatLinesArabic } from '../services/quranApi';
 import { StudentProfile, WIRD_LOGO_URL, WirdCategoryItem } from '../types';
 import { WirdRecordModal } from './WirdRecordModal';
 import { FirestoreRulesBanner } from './FirestoreRulesBanner';
@@ -48,19 +47,14 @@ function StudentHistoryCell({ item }: { item?: WirdCategoryItem }) {
   const rangeText = formatWirdCategoryRange(item);
   return (
     <div className="space-y-0.5">
-      <div className="font-bold text-[#0D1117] tabular-nums">
-        {formatPages(item.pages)} ص
-        {item.linesCount ? (
-          <span className="text-[11px] font-normal text-neutral-500 mr-1">
-            ({formatLinesArabic(item.linesCount)})
-          </span>
-        ) : null}
-      </div>
       {rangeText && (
-        <div className="text-[11px] text-emerald-800 font-medium leading-snug">
+        <div className="text-xs font-semibold text-[#0D1117] leading-snug">
           {rangeText}
         </div>
       )}
+      <div className="text-xs font-semibold text-emerald-800 tabular-nums">
+        {formatPages(item.pages)} صفحة
+      </div>
     </div>
   );
 }
@@ -612,11 +606,7 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
                             }`}
                           >
                             {row.item.completed
-                              ? `${formatPages(row.item.pages)} صفحة${
-                                  row.item.linesCount
-                                    ? ` (${formatLinesArabic(row.item.linesCount)})`
-                                    : ''
-                                }`
+                              ? `${formatPages(row.item.pages)} صفحة`
                               : 'غير مسجل'}
                           </span>
                         </div>
@@ -654,9 +644,8 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
                 <button
                   type="button"
                   onClick={() => {
-                    const refDate = parseISODate(activeWeek.weekKey);
-                    setCalendarYear(refDate.getFullYear());
-                    setCalendarMonth(refDate.getMonth());
+                    setCalendarYear(todayDateObj.getFullYear());
+                    setCalendarMonth(todayDateObj.getMonth());
                     setIsCalendarOpen(true);
                   }}
                   className="min-h-[42px] px-3.5 rounded-xl border border-neutral-200 hover:border-[#0D1117] bg-[#F7F8FA] hover:bg-white text-xs sm:text-sm font-semibold text-[#0D1117] flex items-center justify-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
@@ -898,6 +887,11 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
                       </div>
                       {entry && total > 0 ? (
                         <>
+                          {ranges.length > 0 && (
+                            <div className="text-xs text-[#0D1117] font-medium leading-relaxed">
+                              {ranges.join(' · ')}
+                            </div>
+                          )}
                           <div className="text-xs text-neutral-500 tabular-nums">
                             حفظ{' '}
                             {formatPages(
@@ -910,15 +904,10 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
                             <span className="mx-1.5" aria-hidden="true">
                               ·
                             </span>
-                            <span className="font-semibold text-[#0D1117]">
-                              الإجمالي {formatPages(total)} ص
+                            <span className="font-semibold text-emerald-800">
+                              الإجمالي {formatPages(total)} صفحة
                             </span>
                           </div>
-                          {ranges.length > 0 && (
-                            <div className="text-[11px] text-emerald-800 font-medium leading-relaxed">
-                              {ranges.join(' · ')}
-                            </div>
-                          )}
                         </>
                       ) : (
                         <div className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">

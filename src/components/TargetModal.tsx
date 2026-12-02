@@ -20,14 +20,12 @@ export function TargetModal({
 }: TargetModalProps) {
   const [hifzGoal, setHifzGoal] = useState('20');
   const [reviewGoal, setReviewGoal] = useState('120');
-  const [dailyGoal, setDailyGoal] = useState('14');
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (student) {
       setHifzGoal(String(student.target.totalHifzPages));
       setReviewGoal(String(student.target.totalReviewPages));
-      setDailyGoal(String(student.target.dailyPagesGoal));
       setError(null);
     }
   }, [student]);
@@ -36,7 +34,6 @@ export function TargetModal({
 
   const parsedHifz = Math.max(0, parseFloat(hifzGoal) || 0);
   const parsedReview = Math.max(0, parseFloat(reviewGoal) || 0);
-  const parsedDaily = Math.max(0, parseFloat(dailyGoal) || 0);
   const combinedGoal = parsedHifz + parsedReview;
   const currentTotal = currentHifzPages + currentReviewPages;
   const previewPercent =
@@ -46,14 +43,14 @@ export function TargetModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (parsedHifz <= 0 || parsedReview <= 0 || parsedDaily <= 0) {
+    if (parsedHifz <= 0 || parsedReview <= 0) {
       setError('يرجى إدخال قيم صحيحة أكبر من صفر لجميع الأهداف.');
       return;
     }
     onSave(student.id, {
       totalHifzPages: parsedHifz,
       totalReviewPages: parsedReview,
-      dailyPagesGoal: parsedDaily,
+      dailyPagesGoal: student.target.dailyPagesGoal,
     });
     onClose();
   };
@@ -134,8 +131,7 @@ export function TargetModal({
                 id="goal-review"
                 type="number"
                 min="1"
-                max="2000"
-                step="5"
+                step="1"
                 dir="ltr"
                 value={reviewGoal}
                 onChange={(e) => {
@@ -145,29 +141,6 @@ export function TargetModal({
                 className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#F7F8FA] border border-neutral-200 text-center font-bold text-base tabular-nums text-[#0D1117] focus:bg-white focus:border-[#E65300] focus:outline-none focus:ring-2 focus:ring-[#E65300]/15"
               />
             </div>
-          </div>
-
-          <div>
-            <label
-              htmlFor="goal-daily"
-              className="block text-xs font-medium text-neutral-700 mb-1.5"
-            >
-              المعدل اليومي المستهدف (إجمالي الصفحات يوميًا)
-            </label>
-            <input
-              id="goal-daily"
-              type="number"
-              min="1"
-              max="100"
-              step="1"
-              dir="ltr"
-              value={dailyGoal}
-              onChange={(e) => {
-                setDailyGoal(e.target.value);
-                setError(null);
-              }}
-              className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#F7F8FA] border border-neutral-200 text-center font-bold text-base tabular-nums text-[#0D1117] focus:bg-white focus:border-[#E65300] focus:outline-none focus:ring-2 focus:ring-[#E65300]/15"
-            />
           </div>
 
           {/* Live Goal Preview */}

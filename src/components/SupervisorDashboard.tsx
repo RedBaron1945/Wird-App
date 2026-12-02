@@ -26,7 +26,6 @@ import {
   getLastNDates,
   getTodayISO,
 } from '../data/mockData';
-import { formatLinesArabic } from '../services/quranApi';
 import {
   StudentProfile,
   SupervisorProfile,
@@ -46,19 +45,14 @@ function CategoryCellContent({ item }: { item?: WirdCategoryItem }) {
   const rangeText = formatWirdCategoryRange(item);
   return (
     <div className="space-y-0.5">
-      <div className="font-bold text-[#0D1117] tabular-nums">
-        {formatPages(item.pages)} ص
-        {item.linesCount ? (
-          <span className="text-[11px] font-normal text-neutral-500 mr-1">
-            ({formatLinesArabic(item.linesCount)})
-          </span>
-        ) : null}
-      </div>
       {rangeText && (
-        <div className="text-[11px] text-emerald-800 font-medium leading-snug">
+        <div className="text-xs font-semibold text-[#0D1117] leading-snug">
           {rangeText}
         </div>
       )}
+      <div className="text-xs font-semibold text-emerald-800 tabular-nums">
+        {formatPages(item.pages)} صفحة
+      </div>
     </div>
   );
 }
@@ -267,9 +261,7 @@ export function SupervisorDashboard({
         <section className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
             <p className="text-xs text-neutral-500">
-              <span>{supervisor.title}</span>
-              <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>{supervisor.circle}</span>
+              {supervisor.title}
             </p>
             <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0D1117] mt-1">
               لوحة المتابعة — {supervisor.name}
@@ -312,7 +304,7 @@ export function SupervisorDashboard({
               {students.length}
             </div>
             <p className="text-xs text-neutral-500 mt-1">
-              في {supervisor.circle}
+              مسجلين في الحلقة
             </p>
           </div>
 
@@ -1010,24 +1002,19 @@ export function SupervisorDashboard({
                               {completedRows.map((row) => (
                                 <div
                                   key={row.label}
-                                  className="p-2.5 rounded-xl bg-[#F7F8FA] border border-neutral-200/70 flex flex-col gap-0.5"
+                                  className="p-2.5 rounded-xl bg-[#F7F8FA] border border-neutral-200/70 space-y-1"
                                 >
-                                  <div className="flex items-center justify-between text-xs">
-                                    <span className="font-bold text-[#0D1117]">
-                                      {row.label}
-                                    </span>
-                                    <span className="font-bold text-[#E65300] tabular-nums">
-                                      {formatPages(row.item.pages)} صفحة
-                                      {row.item.linesCount
-                                        ? ` (${formatLinesArabic(row.item.linesCount)})`
-                                        : ''}
-                                    </span>
+                                  <div className="text-xs font-bold text-[#0D1117]">
+                                    {row.label}
                                   </div>
                                   {formatWirdCategoryRange(row.item) && (
-                                    <div className="text-xs text-emerald-800 font-medium">
+                                    <div className="text-xs text-[#0D1117] font-medium">
                                       {formatWirdCategoryRange(row.item)}
                                     </div>
                                   )}
+                                  <div className="text-xs font-semibold text-emerald-800 tabular-nums">
+                                    {formatPages(row.item.pages)} صفحة
+                                  </div>
                                 </div>
                               ))}
                             </div>
