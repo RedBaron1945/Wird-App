@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useWird } from '../context/WirdContext';
 import {
+  computeDayGoalPercent,
   computeStudentStats,
   formatArabicDateFull,
   formatArabicDateShort,
@@ -34,6 +35,7 @@ import {
 } from '../types';
 import { TargetModal } from './TargetModal';
 import { FirestoreRulesBanner } from './FirestoreRulesBanner';
+import { PWAInstallButton } from './PWAInstallButton';
 
 type SupervisorTab = 'ranking' | 'missing' | 'inquiry' | 'targets';
 type SortMetric = 'total' | 'hifz' | 'review' | 'goal';
@@ -220,8 +222,9 @@ export function SupervisorDashboard({
             ))}
           </nav>
 
-          {/* Zone 3: Single Action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Install & Logout Actions */}
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
             <button
               type="button"
               onClick={logout}
@@ -443,9 +446,6 @@ export function SupervisorDashboard({
                           >
                             <div className="font-semibold text-[#0D1117] group-hover:text-[#E65300] transition-colors">
                               {student.name}
-                            </div>
-                            <div className="text-xs text-neutral-500">
-                              {student.currentSurah}
                             </div>
                           </button>
                         </td>
@@ -685,8 +685,6 @@ export function SupervisorDashboard({
                           {student.name}
                         </div>
                         <div className="text-xs text-neutral-500 mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-                          <span>{student.currentSurah}</span>
-                          <span aria-hidden="true">·</span>
                           <span>
                             آخر تسجيل:{' '}
                             <strong className="text-neutral-700 font-medium">
@@ -806,12 +804,11 @@ export function SupervisorDashboard({
                 <div className="bg-white border border-neutral-200/90 rounded-3xl p-5 sm:p-6 space-y-5">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
-                      <p className="text-xs text-neutral-500">
-                        {inspectedRow.student.currentSurah}
-                        {inspectedRow.student.email
-                          ? ` · ${inspectedRow.student.email}`
-                          : ''}
-                      </p>
+                      {inspectedRow.student.email && (
+                        <p className="text-xs text-neutral-500">
+                          {inspectedRow.student.email}
+                        </p>
+                      )}
                       <h2 className="font-display text-xl sm:text-2xl font-bold text-[#0D1117] mt-1">
                         {inspectedRow.student.name}
                       </h2>
@@ -837,7 +834,7 @@ export function SupervisorDashboard({
                         {formatPages(inspectedRow.stats.hifzPages)}
                       </div>
                       <div className="text-[11px] text-neutral-500 tabular-nums mt-0.5">
-                        الهدف: {formatPages(inspectedRow.student.target.totalHifzPages)} ص
+                        الهدف اليومي: {formatPages(inspectedRow.student.target.totalHifzPages)} ص
                       </div>
                     </div>
 
@@ -847,14 +844,18 @@ export function SupervisorDashboard({
                         {formatPages(inspectedRow.stats.totalReviewPages)}
                       </div>
                       <div className="text-[11px] text-neutral-500 tabular-nums mt-0.5">
-                        الهدف: {formatPages(inspectedRow.student.target.totalReviewPages)} ص
+                        الهدف اليومي: {formatPages(inspectedRow.student.target.totalReviewPages)} ص
                       </div>
                     </div>
 
                     <div className="p-3.5 rounded-2xl bg-[#F7F8FA]">
-                      <div className="text-xs text-neutral-500">الهدف اليومي</div>
+                      <div className="text-xs text-neutral-500">إجمالي الهدف اليومي</div>
                       <div className="font-display text-xl font-bold tabular-nums text-[#0D1117] mt-1">
-                        {formatPages(inspectedRow.student.target.dailyPagesGoal)} ص
+                        {formatPages(
+                          inspectedRow.student.target.totalHifzPages +
+                            inspectedRow.student.target.totalReviewPages
+                        )}{' '}
+                        ص
                       </div>
                       <div className="text-[11px] text-neutral-500 tabular-nums mt-0.5">
                         أيام التسجيل: {inspectedRow.stats.daysLogged}
@@ -863,13 +864,18 @@ export function SupervisorDashboard({
 
                     <div className="p-3.5 rounded-2xl bg-[#FFF3EC]">
                       <div className="text-xs text-[#E65300] font-medium">
-                        نسبة تحقيق الهدف
+                        نسبة الإنجاز اليومي
                       </div>
                       <div className="font-display text-xl font-bold tabular-nums text-[#E65300] mt-1">
                         {inspectedRow.stats.goalCompletionPercent}%
                       </div>
                       <div className="text-[11px] text-neutral-600 tabular-nums mt-0.5">
-                        الإجمالي: {formatPages(inspectedRow.stats.totalPages)} صفحة
+                        اليوم: {formatPages(inspectedRow.stats.selectedDayTotalPages)} من{' '}
+                        {formatPages(
+                          inspectedRow.student.target.totalHifzPages +
+                            inspectedRow.student.target.totalReviewPages
+                        )}{' '}
+                        ص
                       </div>
                     </div>
                   </div>
@@ -948,13 +954,18 @@ export function SupervisorDashboard({
                               </td>
                               <td className="py-3.5 px-4 whitespace-nowrap">
                                 {total > 0 ? (
-                                  <span className="inline-flex items-center gap-1 font-bold tabular-nums text-emerald-800">
-                                    <CheckCircle2 size={14} className="text-emerald-700 shrink-0" />
-                                    <span>{formatPages(total)} صفحة</span>
-                                  </span>
+                                  <div className="space-y-0.5">
+                                    <span className="inline-flex items-center gap-1 font-bold tabular-nums text-emerald-800">
+                                      <CheckCircle2 size={14} className="text-emerald-700 shrink-0" />
+                                      <span>{formatPages(total)} صفحة</span>
+                                    </span>
+                                    <div className="text-[11px] font-semibold text-[#E65300] tabular-nums">
+                                      الإنجاز: {computeDayGoalPercent(entry, inspectedRow.student.target)}%
+                                    </div>
+                                  </div>
                                 ) : (
                                   <span className="text-xs text-neutral-400">
-                                    لم يسجّل
+                                    لم يسجّل (0%)
                                   </span>
                                 )}
                               </td>
@@ -994,7 +1005,9 @@ export function SupervisorDashboard({
                                 total > 0 ? 'text-emerald-800' : 'text-neutral-400'
                               }`}
                             >
-                              {total > 0 ? `${formatPages(total)} صفحة` : 'لم يسجّل'}
+                              {total > 0
+                                ? `${formatPages(total)} صفحة (${computeDayGoalPercent(entry, inspectedRow.student.target)}%)`
+                                : 'لم يسجّل (0%)'}
                             </span>
                           </div>
                           {completedRows.length > 0 && (
@@ -1052,27 +1065,31 @@ export function SupervisorDashboard({
                       <span className="text-sm sm:text-base font-bold text-[#0D1117]">
                         {student.name}
                       </span>
-                      <span className="text-xs text-neutral-500">
-                        · {student.currentSurah}
-                      </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-neutral-600 tabular-nums">
                       <span className="inline-flex items-center gap-1">
                         <BookOpen size={13} className="text-[#E65300]" />
                         <span>
-                          هدف الحفظ: <strong className="text-[#0D1117]">{formatPages(student.target.totalHifzPages)}</strong> ص
-                          (أنجز {formatPages(stats.hifzPages)})
+                          هدف الحفظ اليومي: <strong className="text-[#0D1117]">{formatPages(student.target.totalHifzPages)}</strong> ص
+                          (أنجز اليوم {formatPages(stats.selectedDayHifzPages)})
                         </span>
                       </span>
                       <span className="inline-flex items-center gap-1">
                         <Repeat size={13} className="text-neutral-500" />
                         <span>
-                          هدف المراجعة: <strong className="text-[#0D1117]">{formatPages(student.target.totalReviewPages)}</strong> ص
-                          (أنجز {formatPages(stats.totalReviewPages)})
+                          هدف المراجعة اليومي: <strong className="text-[#0D1117]">{formatPages(student.target.totalReviewPages)}</strong> ص
+                          (أنجز اليوم {formatPages(stats.selectedDayReviewPages)})
                         </span>
                       </span>
                       <span>
-                        يوميًا: <strong className="text-[#0D1117]">{formatPages(student.target.dailyPagesGoal)}</strong> ص
+                        إجمالي الهدف اليومي:{' '}
+                        <strong className="text-[#0D1117]">
+                          {formatPages(
+                            student.target.totalHifzPages +
+                              student.target.totalReviewPages
+                          )}
+                        </strong>{' '}
+                        ص
                       </span>
                     </div>
                   </div>
@@ -1152,8 +1169,8 @@ export function SupervisorDashboard({
       {/* Target Editor Modal */}
       <TargetModal
         student={editingTargetStudent}
-        currentHifzPages={editingTargetStats?.hifzPages ?? 0}
-        currentReviewPages={editingTargetStats?.totalReviewPages ?? 0}
+        currentHifzPages={editingTargetStats?.selectedDayHifzPages ?? 0}
+        currentReviewPages={editingTargetStats?.selectedDayReviewPages ?? 0}
         onClose={() => setEditingTargetStudent(null)}
         onSave={handleSaveTarget}
       />

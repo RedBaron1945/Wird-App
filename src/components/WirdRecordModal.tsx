@@ -9,6 +9,7 @@ import {
   BookmarkCheck,
   Plus,
   Send,
+  Trash2,
 } from 'lucide-react';
 import {
   DailyWirdEntry,
@@ -144,12 +145,19 @@ export function WirdRecordModal({
     0
   );
 
+  const existingForSelectedDate = existingEntryForDate(selectedDate);
+
   const handleFinalSubmit = () => {
-    if (completedCount === 0) {
+    if (completedCount === 0 && !existingForSelectedDate) {
       setErrorMsg('يرجى تسجيل خانة واحدة على الأقل قبل إرسال الورد.');
       return;
     }
     onSubmit(selectedDate, draft);
+    onClose();
+  };
+
+  const handleDeleteEntireDay = () => {
+    onSubmit(selectedDate, EMPTY_DRAFT);
     onClose();
   };
 
@@ -284,12 +292,20 @@ export function WirdRecordModal({
                     const isDone = item.completed;
 
                     return (
-                      <button
+                      <div
                         key={category.key}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => {
                           setActiveCategory(category.key);
                           setErrorMsg(null);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setActiveCategory(category.key);
+                            setErrorMsg(null);
+                          }
                         }}
                         className={`relative min-h-[132px] p-4 rounded-2xl border text-right flex flex-col justify-between transition-all cursor-pointer active:scale-[0.98] ${
                           isDone
@@ -308,14 +324,28 @@ export function WirdRecordModal({
                             {CATEGORY_ICONS[category.key]}
                           </div>
 
-                          {/* Explicit Checkmark on completion */}
+                          {/* Checkmark + Quick Clear button on completion */}
                           {isDone ? (
-                            <span
-                              aria-label="تم التسجيل"
-                              className="w-7 h-7 rounded-full bg-emerald-700 text-white flex items-center justify-center shrink-0"
-                            >
-                              <Check size={16} strokeWidth={2.75} />
-                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleClearCategory(category.key);
+                                }}
+                                title={`إلغاء ${category.label}`}
+                                aria-label={`إلغاء ${category.label}`}
+                                className="w-7 h-7 rounded-full bg-white border border-red-200 hover:bg-red-50 text-red-600 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                              <span
+                                aria-label="تم التسجيل"
+                                className="w-7 h-7 rounded-full bg-emerald-700 text-white flex items-center justify-center shrink-0"
+                              >
+                                <Check size={16} strokeWidth={2.75} />
+                              </span>
+                            </div>
                           ) : (
                             <span className="w-7 h-7 rounded-full border border-neutral-300 bg-[#F7F8FA] flex items-center justify-center shrink-0 text-neutral-400">
                               <Plus size={14} />
@@ -346,7 +376,7 @@ export function WirdRecordModal({
                             </div>
                           )}
                         </div>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -370,18 +400,43 @@ export function WirdRecordModal({
                 {completedCount} خانات · {formatPages(totalSelectedPages)} صفحة
               </span>
             </div>
-            <button
-              type="button"
-              onClick={handleFinalSubmit}
-              className={`w-full min-h-[50px] px-5 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                completedCount > 0
-                  ? 'bg-[#E65300] hover:bg-[#CC4900] active:scale-[0.99] text-white'
-                  : 'bg-neutral-200 text-neutral-500'
-              }`}
-            >
-              <Send size={17} />
-              <span>إرسال وتسجيل الورد</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleFinalSubmit}
+                className={`flex-1 min-h-[50px] px-5 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                  completedCount > 0
+                    ? 'bg-[#E65300] hover:bg-[#CC4900] active:scale-[0.99] text-white'
+                    : existingForSelectedDate
+                    ? 'bg-red-600 hover:bg-red-700 active:scale-[0.99] text-white'
+                    : 'bg-neutral-200 text-neutral-500'
+                }`}
+              >
+                {completedCount === 0 && existingForSelectedDate ? (
+                  <>
+                    <Trash2 size={17} />
+                    <span>تأكيد إلغاء وحذف تسجيل اليوم</span>
+                  </>
+                ) : (
+                  <>
+                    <Send size={17} />
+                    <span>إرسال وتسجيل الورد</span>
+                  </>
+                )}
+              </button>
+
+              {existingForSelectedDate && completedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleDeleteEntireDay}
+                  title="حذف تسجيل هذا اليوم بالكامل"
+                  className="min-h-[50px] px-3.5 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-100 text-red-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+                >
+                  <Trash2 size={16} />
+                  <span>حذف اليوم</span>
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

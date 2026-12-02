@@ -22,7 +22,11 @@ import {
   where,
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
-import { computeStudentStats, getTodayISO } from '../data/mockData';
+import {
+  computeStudentStats,
+  getEntryTotalPages,
+  getTodayISO,
+} from '../data/mockData';
 import {
   AuthUser,
   DailyWirdEntry,
@@ -85,6 +89,7 @@ interface WirdContextValue {
     date: string,
     payload: Omit<DailyWirdEntry, 'id' | 'studentId' | 'date' | 'submittedAt'>
   ) => Promise<void>;
+  deleteWirdEntry: (studentId: string, date: string) => Promise<void>;
   updateStudentTarget: (
     studentId: string,
     target: StudentTarget
@@ -601,11 +606,20 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
           setEntries((prev) => {
             const merged = new Map<string, DailyWirdEntry>();
             for (const item of prev) {
-              if (item.studentId !== studentId || pendingSet.has(item.id)) {
+              if (
+                (item.studentId !== studentId || pendingSet.has(item.id)) &&
+                getEntryTotalPages(item) > 0
+              ) {
                 merged.set(item.id, item);
               }
             }
-            for (const remote of remoteEntries) merged.set(remote.id, remote);
+            for (const remote of remoteEntries) {
+              if (getEntryTotalPages(remote) > 0) {
+                merged.set(remote.id, remote);
+              } else {
+                merged.delete(remote.id);
+              }
+            }
             return Array.from(merged.values()).sort((a, b) =>
               b.date.localeCompare(a.date)
             );
@@ -660,12 +674,16 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
         setEntries((prev) => {
           const merged = new Map<string, DailyWirdEntry>();
           for (const item of prev) {
-            if (pendingSet.has(item.id)) {
+            if (pendingSet.has(item.id) && getEntryTotalPages(item) > 0) {
               merged.set(item.id, item);
             }
           }
           for (const remote of remoteEntries) {
-            merged.set(remote.id, remote);
+            if (getEntryTotalPages(remote) > 0) {
+              merged.set(remote.id, remote);
+            } else {
+              merged.delete(remote.id);
+            }
           }
           return Array.from(merged.values()).sort((a, b) =>
             b.date.localeCompare(a.date)
@@ -771,11 +789,13 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
           payload.majorReview.endVerse?.chapterNameArabic &&
           `سورة ${payload.majorReview.endVerse.chapterNameArabic}`);
 
+      const hasAnyCompleted = getEntryTotalPages(newEntry) > 0;
+
       setEntries((prev) => {
         const filtered = prev.filter(
           (item) => !(item.studentId === studentId && item.date === date)
         );
-        return [newEntry, ...filtered];
+        return hasAnyCompleted ? [newEntry, ...filtered] : filtered;
       });
 
       if (activeSurah) {
@@ -789,9 +809,7 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
       const cleanEntry = JSON.parse(JSON.stringify(newEntry));
       const path = `wird_entries/${entryId}`;
       try {
-        await setDoc(doc(db, 'wird_entries', entryId), cleanEntry, {
-          merge: true,
-        });
+        await setDoc(doc(db, 'wird_entries', entryId), cleanEntry);
         if (activeSurah) {
           await setDoc(
             doc(db, 'students', studentId),
@@ -817,6 +835,19 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
       }
     },
     []
+  );
+
+  const deleteWirdEntry = useCallback(
+    async (studentId: string, date: string) => {
+      const emptyItem = { completed: false, pages: 0, note: '' };
+      await submitWirdEntry(studentId, date, {
+        hifz: emptyItem,
+        dabt: emptyItem,
+        majorReview: emptyItem,
+        minorReview: emptyItem,
+      });
+    },
+    [submitWirdEntry]
   );
 
   const updateStudentTarget = useCallback(
@@ -856,7 +887,12 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
 
   const getEntryForDate = useCallback(
     (studentId: string, date: string) => {
-      return entries.find((e) => e.studentId === studentId && e.date === date);
+      return entries.find(
+        (e) =>
+          e.studentId === studentId &&
+          e.date === date &&
+          getEntryTotalPages(e) > 0
+      );
     },
     [entries]
   );
@@ -886,6 +922,7 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
       login,
       logout,
       submitWirdEntry,
+      deleteWirdEntry,
       updateStudentTarget,
       getEntryForDate,
       getStudentStats,
@@ -900,6 +937,7 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
       login,
       logout,
       submitWirdEntry,
+      deleteWirdEntry,
       updateStudentTarget,
       getEntryForDate,
       getStudentStats,

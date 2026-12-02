@@ -2,6 +2,7 @@ import {
   DailyWirdEntry,
   StudentProfile,
   StudentStats,
+  StudentTarget,
   WirdCategoryItem,
 } from '../types';
 
@@ -279,6 +280,21 @@ export function getEntryReviewPages(entry: DailyWirdEntry): number {
   );
 }
 
+export function getDailyCombinedGoal(target: StudentTarget): number {
+  return Math.max(target.totalHifzPages + target.totalReviewPages, 1);
+}
+
+export function computeDayGoalPercent(
+  entry: DailyWirdEntry | undefined,
+  target: StudentTarget
+): number {
+  if (!entry) return 0;
+  const dayTotal = getEntryTotalPages(entry);
+  if (dayTotal <= 0) return 0;
+  const combinedGoal = getDailyCombinedGoal(target);
+  return Math.min(100, Math.round((dayTotal / combinedGoal) * 100));
+}
+
 export function computeStudentStats(
   student: StudentProfile,
   allEntries: DailyWirdEntry[],
@@ -290,6 +306,9 @@ export function computeStudentStats(
   let dabtPages = 0;
   let majorReviewPages = 0;
   let minorReviewPages = 0;
+
+  let selectedDayHifzPages = 0;
+  let selectedDayReviewPages = 0;
 
   const dateSet = new Set<string>();
 
@@ -303,6 +322,11 @@ export function computeStudentStats(
       dateSet.add(entry.date);
     }
 
+    if (entry.date === referenceDateISO) {
+      selectedDayHifzPages = h;
+      selectedDayReviewPages = d + maj + min;
+    }
+
     hifzPages += h;
     dabtPages += d;
     majorReviewPages += maj;
@@ -311,6 +335,7 @@ export function computeStudentStats(
 
   const totalReviewPages = dabtPages + majorReviewPages + minorReviewPages;
   const totalPages = hifzPages + totalReviewPages;
+  const selectedDayTotalPages = selectedDayHifzPages + selectedDayReviewPages;
 
   const sortedDates = Array.from(dateSet).sort().reverse();
   const lastLoggedDate = sortedDates[0] ?? null;
@@ -333,14 +358,18 @@ export function computeStudentStats(
   const reviewGoal = Math.max(student.target.totalReviewPages, 1);
   const combinedGoal = hifzGoal + reviewGoal;
 
-  const hifzPercent = Math.min(100, Math.round((hifzPages / hifzGoal) * 100));
+  // Compute percentages separately for the selected day (referenceDateISO)
+  const hifzPercent = Math.min(
+    100,
+    Math.round((selectedDayHifzPages / hifzGoal) * 100)
+  );
   const reviewPercent = Math.min(
     100,
-    Math.round((totalReviewPages / reviewGoal) * 100)
+    Math.round((selectedDayReviewPages / reviewGoal) * 100)
   );
   const goalCompletionPercent = Math.min(
     100,
-    Math.round((totalPages / combinedGoal) * 100)
+    Math.round((selectedDayTotalPages / combinedGoal) * 100)
   );
 
   return {
@@ -355,6 +384,9 @@ export function computeStudentStats(
     streakDays,
     lastLoggedDate,
     loggedOnSelectedDate,
+    selectedDayHifzPages,
+    selectedDayReviewPages,
+    selectedDayTotalPages,
     goalCompletionPercent,
     hifzPercent,
     reviewPercent,

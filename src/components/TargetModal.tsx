@@ -50,7 +50,7 @@ export function TargetModal({
     onSave(student.id, {
       totalHifzPages: parsedHifz,
       totalReviewPages: parsedReview,
-      dailyPagesGoal: student.target.dailyPagesGoal,
+      dailyPagesGoal: parsedHifz + parsedReview,
     });
     onClose();
   };
@@ -102,7 +102,7 @@ export function TargetModal({
                 htmlFor="goal-hifz"
                 className="block text-xs font-medium text-neutral-700 mb-1.5"
               >
-                هدف صفحات الحفظ
+                هدف الحفظ اليومي (صفحة)
               </label>
               <input
                 id="goal-hifz"
@@ -125,7 +125,7 @@ export function TargetModal({
                 htmlFor="goal-review"
                 className="block text-xs font-medium text-neutral-700 mb-1.5"
               >
-                هدف صفحات المراجعة
+                هدف المراجعة اليومي (صفحة)
               </label>
               <input
                 id="goal-review"
@@ -146,13 +146,13 @@ export function TargetModal({
           {/* Live Goal Preview */}
           <div className="p-4 rounded-2xl bg-[#F7F8FA] border border-neutral-200/80 space-y-2">
             <div className="flex items-center justify-between text-xs text-neutral-600">
-              <span>إجمالي الصفحات المستهدفة</span>
+              <span>إجمالي الهدف اليومي</span>
               <span className="font-bold text-[#0D1117] tabular-nums">
                 {formatPages(combinedGoal)} صفحة
               </span>
             </div>
             <div className="flex items-center justify-between text-xs text-neutral-600">
-              <span>إنجاز الطالب الحالي من الهدف</span>
+              <span>إنجاز اليوم من الهدف</span>
               <span className="font-bold text-[#E65300] tabular-nums">
                 {formatPages(currentTotal)} صفحة ({previewPercent}%)
               </span>

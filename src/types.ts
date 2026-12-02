@@ -72,6 +72,9 @@ export interface StudentStats {
   streakDays: number;
   lastLoggedDate: string | null;
   loggedOnSelectedDate: boolean;
+  selectedDayHifzPages: number;
+  selectedDayReviewPages: number;
+  selectedDayTotalPages: number;
   goalCompletionPercent: number;
   hifzPercent: number;
   reviewPercent: number;

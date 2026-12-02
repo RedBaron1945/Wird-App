@@ -12,6 +12,7 @@ import {
   Target,
   Flame,
   Edit3,
+  Trash2,
   ChevronRight,
   ChevronLeft,
   Calendar,
@@ -39,6 +40,7 @@ import {
 import { StudentProfile, WIRD_LOGO_URL, WirdCategoryItem } from '../types';
 import { WirdRecordModal } from './WirdRecordModal';
 import { FirestoreRulesBanner } from './FirestoreRulesBanner';
+import { PWAInstallButton } from './PWAInstallButton';
 
 function StudentHistoryCell({ item }: { item?: WirdCategoryItem }) {
   if (!item || !item.completed || item.pages <= 0) {
@@ -108,6 +110,7 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
     logout,
     entries,
     submitWirdEntry,
+    deleteWirdEntry,
     getEntryForDate,
     getStudentStats,
   } = useWird();
@@ -120,7 +123,7 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [logoError, setLogoError] = useState(false);
 
-  const stats = getStudentStats(student.id, todayISO);
+  const stats = getStudentStats(student.id, selectedDay);
   const todayEntry = getEntryForDate(student.id, todayISO);
   const selectedDayEntry = getEntryForDate(student.id, selectedDay);
 
@@ -132,7 +135,7 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
   const studentEntries = useMemo(
     () =>
       entries
-        .filter((e) => e.studentId === student.id)
+        .filter((e) => e.studentId === student.id && getEntryTotalPages(e) > 0)
         .sort((a, b) => b.date.localeCompare(a.date)),
     [entries, student.id]
   );
@@ -210,9 +213,25 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
     date: string,
     payload: Parameters<typeof submitWirdEntry>[2]
   ) => {
+    const total =
+      (payload.hifz.completed ? payload.hifz.pages : 0) +
+      (payload.dabt.completed ? payload.dabt.pages : 0) +
+      (payload.majorReview.completed ? payload.majorReview.pages : 0) +
+      (payload.minorReview.completed ? payload.minorReview.pages : 0);
+
     submitWirdEntry(student.id, date, payload);
     setSelectedDay(date);
-    setToastMsg(`تم تسجيل ورد ${formatArabicDateFull(date)} بنجاح.`);
+    setToastMsg(
+      total > 0
+        ? `تم تسجيل ورد ${formatArabicDateFull(date)} بنجاح.`
+        : `تم إلغاء وحذف تسجيل ورد ${formatArabicDateFull(date)}.`
+    );
+    window.setTimeout(() => setToastMsg(null), 4500);
+  };
+
+  const handleQuickDeleteDay = (date: string) => {
+    deleteWirdEntry(student.id, date);
+    setToastMsg(`تم إلغاء وحذف تسجيل ورد ${formatArabicDateFull(date)}.`);
     window.setTimeout(() => setToastMsg(null), 4500);
   };
 
@@ -275,8 +294,9 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
             </button>
           </nav>
 
-          {/* Zone 3: Single Primary Action (Logout) */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Install & Logout Actions */}
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
             <button
               type="button"
               onClick={logout}
@@ -360,7 +380,9 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
               <section aria-label="إحصائيات الإنجاز الحالي">
                 <div className="flex items-center justify-between mb-3 px-1">
                   <h2 className="font-display text-base sm:text-lg font-bold text-[#0D1117]">
-                    إحصائيات إنجازك الحالي
+                    {selectedDay === todayISO
+                      ? 'إحصائيات إنجازك اليوم'
+                      : `إحصائيات إنجاز (${formatArabicDateShort(selectedDay)})`}
                   </h2>
                   <span className="text-xs text-neutral-500 tabular-nums">
                     {stats.daysLogged} أيام مسجلة · التزام {stats.streakDays} أيام
@@ -378,7 +400,7 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
                         </div>
                         <div className="mt-2 flex items-baseline gap-1.5">
                           <span className="font-display text-3xl sm:text-4xl font-bold tabular-nums text-[#0D1117]">
-                            {formatPages(stats.hifzPages)}
+                            {formatPages(stats.selectedDayHifzPages)}
                           </span>
                           <span className="text-xs text-neutral-500">صفحة</span>
                         </div>
@@ -389,11 +411,16 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
                       />
                     </div>
 
-                    <div className="pt-3 border-t border-neutral-100 flex items-center justify-between text-xs text-neutral-500">
-                      <span>الهدف المحدد من المشرف</span>
-                      <span className="font-semibold text-[#0D1117] tabular-nums">
-                        {formatPages(student.target.totalHifzPages)} صفحة
-                      </span>
+                    <div className="pt-3 border-t border-neutral-100 space-y-1">
+                      <div className="flex items-center justify-between text-xs text-neutral-500">
+                        <span>هدف الحفظ اليومي</span>
+                        <span className="font-semibold text-[#0D1117] tabular-nums">
+                          {formatPages(student.target.totalHifzPages)} صفحة
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-neutral-500 tabular-nums">
+                        الإجمالي التراكمي: {formatPages(stats.hifzPages)} صفحة
+                      </div>
                     </div>
                   </div>
 
@@ -407,7 +434,7 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
                         </div>
                         <div className="mt-2 flex items-baseline gap-1.5">
                           <span className="font-display text-3xl sm:text-4xl font-bold tabular-nums text-[#0D1117]">
-                            {formatPages(stats.totalReviewPages)}
+                            {formatPages(stats.selectedDayReviewPages)}
                           </span>
                           <span className="text-xs text-neutral-500">صفحة</span>
                         </div>
@@ -420,33 +447,40 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
 
                     <div className="pt-3 border-t border-neutral-100 space-y-1">
                       <div className="flex items-center justify-between text-xs text-neutral-500">
-                        <span>الهدف المحدد من المشرف</span>
+                        <span>هدف المراجعة اليومي</span>
                         <span className="font-semibold text-[#0D1117] tabular-nums">
                           {formatPages(student.target.totalReviewPages)} صفحة
                         </span>
                       </div>
                       <div className="text-[11px] text-neutral-500 tabular-nums">
-                        ضبط {formatPages(stats.dabtPages)}
-                        <span className="mx-1.5" aria-hidden="true">·</span>
-                        كبرى {formatPages(stats.majorReviewPages)}
-                        <span className="mx-1.5" aria-hidden="true">·</span>
-                        صغرى {formatPages(stats.minorReviewPages)}
+                        الإجمالي التراكمي: {formatPages(stats.totalReviewPages)} صفحة
                       </div>
                     </div>
                   </div>
                 </div>
 
-                {/* Overall Target & Consistency Strip */}
+                {/* Daily Target Completion Strip */}
                 <div className="mt-4 bg-white border border-neutral-200/90 rounded-2xl p-4 sm:p-5">
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-2.5">
                     <div className="flex items-center gap-2 text-sm font-semibold text-[#0D1117]">
                       <Target size={16} className="text-[#E65300]" />
-                      <span>نسبة تحقيق الهدف الإجمالي</span>
+                      <span>
+                        {selectedDay === todayISO
+                          ? 'نسبة الإنجاز اليومي'
+                          : `نسبة إنجاز يوم ${formatArabicDateShort(selectedDay)}`}
+                      </span>
                     </div>
                     <div className="flex items-center gap-3 text-xs text-neutral-600 tabular-nums">
                       <span className="flex items-center gap-1">
                         <Flame size={14} className="text-[#E65300]" />
-                        <span>هدفك اليومي: {formatPages(student.target.dailyPagesGoal)} صفحة</span>
+                        <span>
+                          المنجز: {formatPages(stats.selectedDayTotalPages)} من{' '}
+                          {formatPages(
+                            student.target.totalHifzPages +
+                              student.target.totalReviewPages
+                          )}{' '}
+                          صفحة
+                        </span>
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="font-bold text-[#0D1117] text-sm">
@@ -540,13 +574,15 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
                           : 'لا يوجد تسجيل لهذا اليوم'}
                       </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => openWirdModal(selectedDay)}
-                      className="min-h-[38px] px-3 rounded-xl border border-neutral-200 hover:border-[#E65300] hover:text-[#E65300] text-xs font-semibold text-[#0D1117] transition-colors cursor-pointer whitespace-nowrap"
-                    >
-                      {selectedDayEntry ? 'تعديل اليوم' : 'تسجيل هذا اليوم'}
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openWirdModal(selectedDay)}
+                        className="min-h-[38px] px-3 rounded-xl border border-neutral-200 hover:border-[#E65300] hover:text-[#E65300] text-xs font-semibold text-[#0D1117] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {selectedDayEntry ? 'تعديل اليوم' : 'تسجيل هذا اليوم'}
+                      </button>
+                    </div>
                   </div>
 
                   {selectedDayEntry ? (

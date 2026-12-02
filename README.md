@@ -13,6 +13,7 @@
 - Vite و Tailwind CSS 4
 - Firebase: المصادقة وقاعدة بيانات Firestore
 - واجهة Quran.com لجلب السور والآيات
+- vite-plugin-pwa لتطبيق الويب التقدمي
 - أيقونات lucide-react
 
 ## التشغيل محليًا
@@ -24,7 +25,7 @@ npm install
 npm run dev
 ```
 
-يعمل التطبيق على `http://localhost:3000`.
+يعمل التطبيق على `http://localhost:3000`. التطبيق قابل للتثبيت على الجوال كتطبيق ويب تقدمي (PWA).
 
 ## الأوامر
 
@@ -43,9 +44,10 @@ src/
   context/      سياق الورد والمصادقة والمزامنة
   data/         دوال التنسيق والبيانات المساعدة
   services/     الاتصال بواجهة Quran.com
+  hooks/        خطافات مساعدة (مثل تثبيت التطبيق)
   firebase.ts   تهيئة Firebase
   types.ts      الأنواع المشتركة
-public/assets/  شعار التطبيق
+public/         أيقونات PWA وصور المشاركة وشعار التطبيق
 firestore.rules قواعد أمان Firestore
 ```
 
