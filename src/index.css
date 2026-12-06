@@ -1,0 +1,125 @@
+/*
+ * التنسيقات العامة. معظم التصميم مكتوب مباشرة بكلاسات Tailwind داخل المكوّنات؛
+ * هنا فقط: الخطوط، متغيرات شاشة الدخول، وحركات الأنيميشن المخصصة.
+ */
+@import 'tailwindcss';
+
+/* ألوان ومقاسات شاشة الدخول */
+:root {
+  --wird-page-bg: #f1eeea;
+  --wird-page-arc: #e3d9cf;
+  --wird-dark: #12161f;
+  --wird-orange-shape: #d9560f;
+  --wird-orange-text: #e8590c;
+  --wird-white: #ffffff;
+  --wird-muted-light: #6b7280;
+  --wird-muted-dark: #b8bcc4;
+  --wird-input-bg: #f7f6f3;
+  --wird-input-border: #dcd7cf;
+  --wird-card-max-w: 1120px;
+  --wird-card-min-h: 745px;
+  --wird-card-radius: 32px;
+  --wird-input-h: 56px;
+  --wird-input-radius: 14px;
+}
+
+/* الخطوط: font-sans للنصوص، font-display للعناوين، font-mushaf لنص القرآن */
+@theme {
+  --font-sans: 'IBM Plex Sans Arabic', 'Tajawal', system-ui, -apple-system, sans-serif;
+  --font-display: 'Readex Pro', 'IBM Plex Sans Arabic', system-ui, sans-serif;
+  --font-mushaf: 'Amiri Quran', 'Traditional Arabic', serif;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1,
+  h2,
+  h3,
+  .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .font-mushaf {
+    font-family: var(--font-mushaf);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* مسافة سفلية تراعي شريط الإيماءات في iPhone */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+/* ── حركات شاشة الدخول: ظهور اللوحات، تنفّس الدائرة البرتقالية، واهتزاز البطاقة عند الخطأ ── */
+@keyframes wird-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes wird-donut-breathe {
+  0%,
+  100% {
+    transform: translateY(-50%) scale(1) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-50%) scale(1.04) rotate(8deg);
+  }
+}
+
+@keyframes wird-card-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-6px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(4px);
+  }
+}
+
+.animate-wird-panel {
+  animation: wird-panel-enter 250ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-wird-donut {
+  transform: translateY(-50%);
+  animation: wird-donut-breathe 9s ease-in-out infinite;
+}
+
+.animate-wird-shake {
+  animation: wird-card-shake 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+/* احترام إعداد «تقليل الحركة» في نظام المستخدم */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

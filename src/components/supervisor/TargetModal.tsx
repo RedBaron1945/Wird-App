@@ -1,0 +1,194 @@
+/**
+ * نافذة تعديل الهدف اليومي لطالب (صفحات الحفظ + صفحات المراجعة) من لوحة المشرف.
+ * تعرض معاينة فورية: كم تصبح نسبة إنجاز الطالب اليوم مع الهدف الجديد.
+ */
+import React, { useEffect, useState } from 'react';
+import { Check, Target, X } from 'lucide-react';
+import { StudentProfile, StudentTarget } from '../../types';
+import { formatPages } from '../../utils/wirdFormat';
+import { ProgressBar } from '../common/ProgressIndicators';
+
+interface TargetModalProps {
+  student: StudentProfile | null;
+  currentHifzPages: number;
+  currentReviewPages: number;
+  onClose: () => void;
+  onSave: (studentId: string, target: StudentTarget) => void;
+}
+
+export function TargetModal({
+  student,
+  currentHifzPages,
+  currentReviewPages,
+  onClose,
+  onSave,
+}: TargetModalProps) {
+  // نحفظ القيم كنصوص لأن حقول الإدخال ترجع نصوصًا، ونحوّلها لأرقام عند الحساب
+  const [hifzGoal, setHifzGoal] = useState('20');
+  const [reviewGoal, setReviewGoal] = useState('120');
+  const [error, setError] = useState<string | null>(null);
+
+  // عند فتح النافذة لطالب: نملأ الحقول بهدفه الحالي
+  useEffect(() => {
+    if (student) {
+      setHifzGoal(String(student.target.totalHifzPages));
+      setReviewGoal(String(student.target.totalReviewPages));
+      setError(null);
+    }
+  }, [student]);
+
+  if (!student) return null;
+
+  // نحوّل المدخلات لأرقام (القيمة الفارغة أو السالبة تصبح 0)
+  const parsedHifz = Math.max(0, parseFloat(hifzGoal) || 0);
+  const parsedReview = Math.max(0, parseFloat(reviewGoal) || 0);
+  const combinedGoal = parsedHifz + parsedReview;
+  const currentTotal = currentHifzPages + currentReviewPages;
+  // معاينة: نسبة إنجاز الطالب اليوم لو طُبّق الهدف الجديد
+  const previewPercent =
+    combinedGoal > 0 ? Math.min(100, Math.round((currentTotal / combinedGoal) * 100)) : 0;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    // لا نقبل هدفًا يساوي صفرًا
+    if (parsedHifz <= 0 || parsedReview <= 0) {
+      setError('يرجى إدخال قيم صحيحة أكبر من صفر لجميع الأهداف.');
+      return;
+    }
+    onSave(student.id, { totalHifzPages: parsedHifz, totalReviewPages: parsedReview });
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0D1117]/55 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="target-modal-title"
+    >
+      <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl border border-neutral-200 overflow-hidden">
+        <div className="sm:hidden flex justify-center pt-3 pb-1">
+          <div className="w-10 h-1.5 rounded-full bg-neutral-300" />
+        </div>
+
+        <div className="px-5 sm:px-6 pt-3 sm:pt-5 pb-4 border-b border-neutral-200 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#FFF3EC] text-[#E65300] flex items-center justify-center shrink-0">
+              <Target size={20} />
+            </div>
+            <div className="min-w-0">
+              <h2
+                id="target-modal-title"
+                className="font-display text-base sm:text-lg font-bold text-[#0D1117] truncate"
+              >
+                تحديد هدف الطالب
+              </h2>
+              <p className="text-xs text-neutral-500 truncate">{student.name}</p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="إغلاق نافذة تحديد الهدف"
+            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-neutral-500 hover:bg-neutral-100 hover:text-[#0D1117] cursor-pointer"
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        {/* النموذج: حقلا الإدخال ← المعاينة ← رسالة الخطأ ← الأزرار */}
+        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="goal-hifz"
+                className="block text-xs font-medium text-neutral-700 mb-1.5"
+              >
+                هدف الحفظ اليومي (صفحة)
+              </label>
+              <input
+                id="goal-hifz"
+                type="number"
+                min="1"
+                max="604"
+                step="1"
+                dir="ltr"
+                value={hifzGoal}
+                onChange={(e) => {
+                  setHifzGoal(e.target.value);
+                  setError(null);
+                }}
+                className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#F7F8FA] border border-neutral-200 text-center font-bold text-base tabular-nums text-[#0D1117] focus:bg-white focus:border-[#E65300] focus:outline-none focus:ring-2 focus:ring-[#E65300]/15"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="goal-review"
+                className="block text-xs font-medium text-neutral-700 mb-1.5"
+              >
+                هدف المراجعة اليومي (صفحة)
+              </label>
+              <input
+                id="goal-review"
+                type="number"
+                min="1"
+                step="1"
+                dir="ltr"
+                value={reviewGoal}
+                onChange={(e) => {
+                  setReviewGoal(e.target.value);
+                  setError(null);
+                }}
+                className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#F7F8FA] border border-neutral-200 text-center font-bold text-base tabular-nums text-[#0D1117] focus:bg-white focus:border-[#E65300] focus:outline-none focus:ring-2 focus:ring-[#E65300]/15"
+              />
+            </div>
+          </div>
+
+          <div className="p-4 rounded-2xl bg-[#F7F8FA] border border-neutral-200/80 space-y-2">
+            <div className="flex items-center justify-between text-xs text-neutral-600">
+              <span>إجمالي الهدف اليومي</span>
+              <span className="font-bold text-[#0D1117] tabular-nums">
+                {formatPages(combinedGoal)} صفحة
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-xs text-neutral-600">
+              <span>إنجاز اليوم من الهدف</span>
+              <span className="font-bold text-[#E65300] tabular-nums">
+                {formatPages(currentTotal)} صفحة ({previewPercent}%)
+              </span>
+            </div>
+            <ProgressBar
+              percent={previewPercent}
+              trackClassName="h-2 w-full rounded-full bg-neutral-200 overflow-hidden mt-1"
+            />
+          </div>
+
+          {error && (
+            <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5">
+              {error}
+            </p>
+          )}
+
+          <div className="flex items-center gap-2.5 pt-2 pb-safe">
+            <button
+              type="submit"
+              className="flex-1 min-h-[48px] px-4 rounded-xl bg-[#0D1117] hover:bg-[#1F2733] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Check size={17} />
+              <span>حفظ الهدف</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[48px] px-4 rounded-xl bg-white border border-neutral-200 hover:bg-neutral-50 text-neutral-700 text-sm font-medium transition-colors cursor-pointer"
+            >
+              إلغاء
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
