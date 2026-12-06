@@ -109,14 +109,15 @@ export default defineConfig(() => {
             path.resolve(import.meta.dirname, 'node_modules/.vite-pwa'),
         },
       }),
-      // APP_URL=https://your-domain.com npm run build ← يضع عنوانك في وسوم المشاركة (og:) و canonical
+      // عنوان الموقع مكتوب في index.html (وسوم المشاركة og: و canonical).
+      // لاستخدام نطاق آخر دون تعديل الملف: APP_URL=https://your-domain.com npm run build
       {
         name: 'resolve-app-url-meta',
         transformIndexHtml(html: string) {
           const appUrl = process.env.APP_URL?.replace(/\/+$/, '');
           if (!appUrl) return html;
           return html.replaceAll(
-            'https://ais-pre-z6qx6e2w5fwyf57i6oliwh-628327262050.europe-west1.run.app',
+            'https://wird-app.bbrys005.workers.dev',
             appUrl
           );
         },
