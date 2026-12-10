@@ -1,16 +1,36 @@
 /**
- * الحسابات «المرتبطة» مسبقًا: حساب المشرف وحساب طالب تجريبي معروفان بمعرّفهما (uid).
- *
- * تُستخدم هذه البيانات كقيم احتياطية إن لم تكن مستنداتهم موجودة بعد في Firestore،
- * وتُنشأ مستنداتهم تلقائيًا عند أول دخول (انظر ensureLinkedAccountsInFirestore).
- *
- * مهم: SUPERVISOR_UID يجب أن يطابق المعرّف المكتوب في firestore.rules،
- * لأن القواعد تعطي صلاحيات المشرف لهذا المعرّف فقط.
+ * الحسابات المرتبطة مسبقًا: معرّف الدعم الفني والمشرف الأصلي وطلاب حلقة «تكوين النسيم».
+ * || تُستخدم كبيانات احتياطية عند الدخول (إن لم تُنشأ مستنداتهم في Firestore بعد)،
+ * ولإنشاء هذه المستندات تلقائيًا عند أول دخول.
+ * || مهم: SUPPORT_UID و SUPERVISOR_UID مكتوبان أيضًا في firestore.rules و cloudflare-worker/worker.js،
+ * ويجب أن تتطابق القيم في الأماكن الثلاثة.
  */
-import { StudentProfile, SupervisorProfile } from '../types';
+import { StudentProfile, StudentTarget, SupervisorProfile, SupportProfile } from '../types';
 
+export const SUPPORT_UID = 'lSInGaCCBYaIs78ixqdmn7woXdu2';
 export const SUPERVISOR_UID = 'x5ic0kd5v4ehCC2kenFMkbN4NgA2';
 export const STUDENT_ANMAR_UID = 'Wod8sKAzS0YzCfdj93TmTXojLRk1';
+
+export const TAKWEEN_NASEEM_CIRCLE = 'تكوين النسيم';
+
+// رقم «سياسة الأهداف»: إن اختلف عن المحفوظ في ملف الطالب، يُعاد ضبط هدفه إلى DEFAULT_STUDENT_TARGET
+export const UNIFIED_TARGET_POLICY_VERSION = 'unified_1_20_15_v1';
+
+/** الهدف اليومي الافتراضي: صفحة حفظ + 20 كبرى + 15 صغرى */
+export const DEFAULT_STUDENT_TARGET: StudentTarget = {
+  totalHifzPages: 1,
+  dabtPages: 0,
+  majorReviewPages: 20,
+  minorReviewPages: 15,
+  totalReviewPages: 35,
+};
+
+export const LINKED_SUPPORT_PROFILE: SupportProfile = {
+  id: SUPPORT_UID,
+  name: 'الدعم الفني',
+  email: '',
+  title: 'إدارة النظام والدعم الفني',
+};
 
 export const LINKED_SUPERVISORS: Record<string, SupervisorProfile> = {
   [SUPERVISOR_UID]: {
@@ -18,18 +38,78 @@ export const LINKED_SUPERVISORS: Record<string, SupervisorProfile> = {
     name: 'الشيخ يوسف الأحمدي',
     email: '',
     title: 'مشرف الحلقة',
+    circle: TAKWEEN_NASEEM_CIRCLE,
   },
 };
 
-export const LINKED_STUDENTS: Record<string, StudentProfile> = {
-  [STUDENT_ANMAR_UID]: {
-    id: STUDENT_ANMAR_UID,
-    name: 'أنمار أحمد',
-    email: '',
-    currentSurah: 'سورة البقرة',
-    target: {
-      totalHifzPages: 20,
-      totalReviewPages: 120,
+const TAKWEEN_NASEEM_ROSTER: readonly [uid: string, name: string][] = [
+  [STUDENT_ANMAR_UID, 'أنمار أحمد'],
+  ['e5KZzaA6DVW629bfnziiWwCj7Av2', 'أسامة باحشوان'],
+  ['uBBQW5OpSoWlDTTfM9gEzoYMNln2', 'بندر جوهر'],
+  ['0SlvqkWwoIbbpArQYB0SF8DRf5f2', 'عبدالرحمن السيد'],
+  ['QCOp8G6dmLTnRS37pOkV4hmREA83', 'عبدالقادر الزمهري'],
+  ['tTFfEdiWMQdehJbjjflQxqJWWo13', 'عصام الجعدبي'],
+  ['3l8sEXQ9VbTQFJq2gKj4GalnpgR2', 'علي باطهف'],
+  ['V3GEmZxknfYYHeB1CbpqP24t4sB2', 'علي نور'],
+  ['KS7FAhtfHkUDeZxyMWyovMxK2uA3', 'عمر سراج'],
+  ['oBDvHCYyo8h8ISW2FmRuxxENPrv2', 'فيصل علي'],
+  ['xtP3Qg6JGXMdzh8qhg7BsJV2CyY2', 'مؤيد العمودي'],
+  ['eWDhbdrFtYbjDLwMWicKFZj4L8n1', 'محمد المطيري'],
+  ['qYJT8taP56bearO6M4d1tZljPRx1', 'محمد علي'],
+  ['IztO4rUAQRTz7cQ6HxT0t1bbXw72', 'مشاري نوشي'],
+  ['PddY98d48ZX0A9DEnc4qsNoPV7H2', 'يزيد باطويل'],
+  ['0wjnP53AJoaXp2ps2lTx1RpqQnc2', 'يوسف قطان'],
+  ['oXxmiSkunfPA1FMBkbj0tjQOkla2', 'عبدالرحمن قطان'],
+  ['1kfFStw2RpUxMnd8uNfOm7FbML83', 'أحمد بخاري'],
+  ['ZFNOMOvJdDfnbjp02zaEZBtXDXO2', 'المهند بن شامس'],
+  ['zcCD3qYeuOaLtG4E2ySXQmJetDb2', 'تركي الشمراني'],
+  ['hCErPCR3Z2MrVWH6BKM4vTME4E43', 'تركي اليافعي'],
+  ['Vkd2ogHwWZPaNAgsUj7agwvIzrh1', 'حمد كشميم'],
+  ['lXQV8uxRWpZY807a1W7KX9rI5su1', 'راشد الغامدي'],
+  ['bX9IwXfyn1QgBi0uXUz8Bji3Pc83', 'راكان السلمي'],
+  ['n8r0HgX5yOTi56on8lzsLyBdSJv1', 'عبدالرحمن خيار'],
+  ['pj60vKhl0OU4fbjvSyxLpvqRoat1', 'عبدالرحمن قصاب'],
+  ['tirFEZylbNOqNBbPmXg0ilsbpmt2', 'عمر عصفور'],
+  ['6VLalTLu56PIwvTd313PSr7YAOf1', 'فهد فتحي'],
+  ['xa0Fa649ozQZabdDGJvHKpY2qr33', 'قصي الشيخ'],
+  ['cSghIpEfByMCH1VgZifEuKTyURm1', 'محمد ادريس'],
+  ['r4sCEQRFJORJ91h1xPOHyxnpM9o2', 'أحمد الزهراني'],
+  ['BM6Wq0wTGHa4hVUDV6eL3FebCcR2', 'زياد كيال'],
+  ['cGP8gBYZesbUMRhLN1kFN7DOGZ43', 'سليمان قطان'],
+  ['TTxNDZh6GtT2EtABcpwXkuXFDnh1', 'صهيب الصارم'],
+  ['ZmB7vsElWJZQChRaKsnm0Of4Hgg1', 'عمار بادحدوح'],
+  ['sVy6vMMeXkan27FVKcqjwGPkB3N2', 'عمر الزهراني'],
+  ['PTLMfDWYIHXVXs7ZnImDjcfsFYs1', 'مازن الشمراني'],
+  ['9FhxGTnDKTTpdxo1Nrzn7yoivR52', 'محمد الشرعبي'],
+  ['ZdeIidlQQ9eJLXSm1Lh8CU1ZNMZ2', 'محمد باسويدان'],
+  ['t9j4bgX3YVbkUy7EpZdY9SS1G4A3', 'منصور الطميحي'],
+  ['MqEzLOgoQwUdnrFAc0jTxvj7xHe2', 'يوسف برناوي'],
+  ['Cens6eKvcYOGNWSnFo0Ktnr4f6y1', 'البراء الشريف'],
+  ['LDA37qnL6CSXD986Q3IXNYvQg9l1', 'خالد ابو بكر'],
+  ['ehGSMdH1SSVnLUiVYEs6KI57IYA2', 'سالم باطرفي'],
+  ['0nJxFdz4Ozep0Oe8dEWamw7qGK03', 'سلمان العمودي'],
+  ['okS1wyRnBbYA5j5kx1sSFXuND0D2', 'طاهر العجيلي'],
+  ['oSc6a3LKS6Nfl9svWAPdLL0Rp4F3', 'عادل باعظيم'],
+  ['YZmLhzAwCeM8Cr56GzeG2nQD5fq1', 'عبدالفتاح هوسي'],
+  ['GcuagE8ulCY4DKOajAjYhEX3fnp2', 'عبدالله باشراحيل'],
+  ['bnZquk9nhugwU2y6be55NZSBQNQ2', 'علي اليافعي'],
+  ['sMupJiAGarXpVVqzRxCNghcZQy33', 'محمد العصيري'],
+  ['RquN1D4TJVYMgPxUHcD8zVuCMPz1', 'محمود العبسي'],
+  ['pEMJGAwNurODgVar5YevhRsRMPv2', 'مهند العمودي'],
+  ['L5zPnQSEGmaOTcHo0k4ogSA9B7a2', 'يوسف اليافعي'],
+];
+
+/** ملفات طلاب الحلقة المرتبطين، تُبنى من القائمة أعلاه بالهدف الافتراضي */
+export const LINKED_STUDENTS: Record<string, StudentProfile> = Object.fromEntries(
+  TAKWEEN_NASEEM_ROSTER.map(([id, name]) => [
+    id,
+    {
+      id,
+      name,
+      email: '',
+      circle: TAKWEEN_NASEEM_CIRCLE,
+      target: { ...DEFAULT_STUDENT_TARGET },
+      targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
     },
-  },
-};
+  ]),
+);

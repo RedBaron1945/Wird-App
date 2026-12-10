@@ -1,11 +1,11 @@
 /**
- * نافذة تعديل الهدف اليومي لطالب (صفحات الحفظ + صفحات المراجعة) من لوحة المشرف.
- * تعرض معاينة فورية: كم تصبح نسبة إنجاز الطالب اليوم مع الهدف الجديد.
+ * نافذة تعديل الأهداف اليومية للطالب (الحفظ، الضبط، المراجعة الكبرى، والمراجعة الصغرى) من لوحة المشرف.
  */
 import React, { useEffect, useState } from 'react';
 import { Check, Target, X } from 'lucide-react';
 import { StudentProfile, StudentTarget } from '../../types';
 import { formatPages } from '../../utils/wirdFormat';
+import { hasSplitReviewTarget } from '../../utils/wirdStats';
 import { ProgressBar } from '../common/ProgressIndicators';
 
 interface TargetModalProps {
@@ -16,6 +16,24 @@ interface TargetModalProps {
   onSave: (studentId: string, target: StudentTarget) => void;
 }
 
+// إعداد حقل واحد في نموذج الأهداف (اسمه ومفتاحه)
+interface TargetFieldConfig {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}
+
+// يحوّل النص إلى رقم صفر أو أكبر (أي قيمة غير صالحة تصبح صفرًا)
+function parseNonNegative(raw: string): number {
+  const trimmed = raw.trim();
+  if (!trimmed) return 0;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) return Number.NaN;
+  return Math.round(num * 100) / 100;
+}
+
+// نافذة تعديل الأهداف الأسبوعية لطالب (حفظ، ضبط، مراجعة كبرى وصغرى)
 export function TargetModal({
   student,
   currentHifzPages,
@@ -23,41 +41,105 @@ export function TargetModal({
   onClose,
   onSave,
 }: TargetModalProps) {
-  // نحفظ القيم كنصوص لأن حقول الإدخال ترجع نصوصًا، ونحوّلها لأرقام عند الحساب
-  const [hifzGoal, setHifzGoal] = useState('20');
-  const [reviewGoal, setReviewGoal] = useState('120');
+  const [hifzGoal, setHifzGoal] = useState('0');
+  const [dabtGoal, setDabtGoal] = useState('0');
+  const [majorReviewGoal, setMajorReviewGoal] = useState('0');
+  const [minorReviewGoal, setMinorReviewGoal] = useState('0');
+  const [isLegacyReview, setIsLegacyReview] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // عند فتح النافذة لطالب: نملأ الحقول بهدفه الحالي
+  // تعبئة الحقول بأهداف الطالب الحالية عند فتح النافذة
   useEffect(() => {
-    if (student) {
-      setHifzGoal(String(student.target.totalHifzPages));
-      setReviewGoal(String(student.target.totalReviewPages));
-      setError(null);
-    }
+    if (!student) return;
+    const { target } = student;
+    const splitSet = hasSplitReviewTarget(target);
+
+    setHifzGoal(String(target.totalHifzPages));
+    setDabtGoal(String(splitSet ? (target.dabtPages ?? 0) : 0));
+    setMajorReviewGoal(String(splitSet ? (target.majorReviewPages ?? 0) : target.totalReviewPages));
+    setMinorReviewGoal(String(splitSet ? (target.minorReviewPages ?? 0) : 0));
+    setIsLegacyReview(!splitSet && target.totalReviewPages > 0);
+    setError(null);
   }, [student]);
 
   if (!student) return null;
 
-  // نحوّل المدخلات لأرقام (القيمة الفارغة أو السالبة تصبح 0)
-  const parsedHifz = Math.max(0, parseFloat(hifzGoal) || 0);
-  const parsedReview = Math.max(0, parseFloat(reviewGoal) || 0);
-  const combinedGoal = parsedHifz + parsedReview;
+  const parsedHifz = parseNonNegative(hifzGoal);
+  const parsedDabt = parseNonNegative(dabtGoal);
+  const parsedMajor = parseNonNegative(majorReviewGoal);
+  const parsedMinor = parseNonNegative(minorReviewGoal);
+
+  const safeHifz = Number.isFinite(parsedHifz) && parsedHifz > 0 ? parsedHifz : 0;
+  const safeDabt = Number.isFinite(parsedDabt) && parsedDabt > 0 ? parsedDabt : 0;
+  const safeMajor = Number.isFinite(parsedMajor) && parsedMajor > 0 ? parsedMajor : 0;
+  const safeMinor = Number.isFinite(parsedMinor) && parsedMinor > 0 ? parsedMinor : 0;
+
+  const parsedReviewTotal = Math.round((safeDabt + safeMajor + safeMinor) * 100) / 100;
+  const combinedGoal = Math.round((safeHifz + parsedReviewTotal) * 100) / 100;
   const currentTotal = currentHifzPages + currentReviewPages;
-  // معاينة: نسبة إنجاز الطالب اليوم لو طُبّق الهدف الجديد
   const previewPercent =
     combinedGoal > 0 ? Math.min(100, Math.round((currentTotal / combinedGoal) * 100)) : 0;
 
+  // حفظ الأهداف الجديدة وإغلاق النافذة
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    // لا نقبل هدفًا يساوي صفرًا
-    if (parsedHifz <= 0 || parsedReview <= 0) {
-      setError('يرجى إدخال قيم صحيحة أكبر من صفر لجميع الأهداف.');
+    const values = [parsedHifz, parsedDabt, parsedMajor, parsedMinor];
+    if (values.some((v) => !Number.isFinite(v) || v < 0)) {
+      setError('يرجى إدخال أرقام صحيحة غير سالبة.');
       return;
     }
-    onSave(student.id, { totalHifzPages: parsedHifz, totalReviewPages: parsedReview });
+    if (combinedGoal <= 0) {
+      setError('يرجى إدخال هدف أكبر من صفر في خانة واحدة على الأقل.');
+      return;
+    }
+    onSave(student.id, {
+      totalHifzPages: safeHifz,
+      dabtPages: safeDabt,
+      majorReviewPages: safeMajor,
+      minorReviewPages: safeMinor,
+      totalReviewPages: parsedReviewTotal,
+    });
     onClose();
   };
+
+  const fields: TargetFieldConfig[] = [
+    {
+      id: 'goal-hifz',
+      label: 'هدف الحفظ (صفحة)',
+      value: hifzGoal,
+      onChange: (val) => {
+        setHifzGoal(val);
+        setError(null);
+      },
+    },
+    {
+      id: 'goal-dabt',
+      label: 'هدف الضبط (صفحة)',
+      value: dabtGoal,
+      onChange: (val) => {
+        setDabtGoal(val);
+        setError(null);
+      },
+    },
+    {
+      id: 'goal-major-review',
+      label: 'هدف المراجعة الكبرى (صفحة)',
+      value: majorReviewGoal,
+      onChange: (val) => {
+        setMajorReviewGoal(val);
+        setError(null);
+      },
+    },
+    {
+      id: 'goal-minor-review',
+      label: 'هدف المراجعة الصغرى (صفحة)',
+      value: minorReviewGoal,
+      onChange: (val) => {
+        setMinorReviewGoal(val);
+        setError(null);
+      },
+    },
+  ];
 
   return (
     <div
@@ -66,7 +148,7 @@ export function TargetModal({
       aria-modal="true"
       aria-labelledby="target-modal-title"
     >
-      <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl border border-neutral-200 overflow-hidden">
+      <div className="w-full sm:max-w-md max-h-[92dvh] overflow-y-auto bg-white rounded-t-3xl sm:rounded-3xl border border-neutral-200">
         <div className="sm:hidden flex justify-center pt-3 pb-1">
           <div className="w-10 h-1.5 rounded-full bg-neutral-300" />
         </div>
@@ -97,56 +179,46 @@ export function TargetModal({
           </button>
         </div>
 
-        {/* النموذج: حقلا الإدخال ← المعاينة ← رسالة الخطأ ← الأزرار */}
         <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="goal-hifz"
-                className="block text-xs font-medium text-neutral-700 mb-1.5"
-              >
-                هدف الحفظ اليومي (صفحة)
-              </label>
-              <input
-                id="goal-hifz"
-                type="number"
-                min="1"
-                max="604"
-                step="1"
-                dir="ltr"
-                value={hifzGoal}
-                onChange={(e) => {
-                  setHifzGoal(e.target.value);
-                  setError(null);
-                }}
-                className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#F7F8FA] border border-neutral-200 text-center font-bold text-base tabular-nums text-[#0D1117] focus:bg-white focus:border-[#E65300] focus:outline-none focus:ring-2 focus:ring-[#E65300]/15"
-              />
-            </div>
+          {isLegacyReview && (
+            <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 leading-relaxed">
+              كان هدف المراجعة السابق مجمّعًا ({formatPages(student.target.totalReviewPages)} ص)؛
+              يمكنك الآن توزيعه بشكل منفصل على الضبط والمراجعة الكبرى والصغرى.
+            </p>
+          )}
 
-            <div>
-              <label
-                htmlFor="goal-review"
-                className="block text-xs font-medium text-neutral-700 mb-1.5"
-              >
-                هدف المراجعة اليومي (صفحة)
-              </label>
-              <input
-                id="goal-review"
-                type="number"
-                min="1"
-                step="1"
-                dir="ltr"
-                value={reviewGoal}
-                onChange={(e) => {
-                  setReviewGoal(e.target.value);
-                  setError(null);
-                }}
-                className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#F7F8FA] border border-neutral-200 text-center font-bold text-base tabular-nums text-[#0D1117] focus:bg-white focus:border-[#E65300] focus:outline-none focus:ring-2 focus:ring-[#E65300]/15"
-              />
-            </div>
+          <div className="grid grid-cols-2 gap-3">
+            {fields.map((field) => (
+              <div key={field.id}>
+                <label
+                  htmlFor={field.id}
+                  className="block text-xs font-medium text-neutral-700 mb-1.5"
+                >
+                  {field.label}
+                </label>
+                <input
+                  id={field.id}
+                  type="number"
+                  min="0"
+                  max="604"
+                  step="any"
+                  inputMode="decimal"
+                  dir="ltr"
+                  value={field.value}
+                  onChange={(e) => field.onChange(e.target.value)}
+                  className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#F7F8FA] border border-neutral-200 text-center font-bold text-base tabular-nums text-[#0D1117] focus:bg-white focus:border-[#E65300] focus:outline-none focus:ring-2 focus:ring-[#E65300]/15"
+                />
+              </div>
+            ))}
           </div>
 
           <div className="p-4 rounded-2xl bg-[#F7F8FA] border border-neutral-200/80 space-y-2">
+            <div className="flex items-center justify-between text-xs text-neutral-600">
+              <span>مجموع أهداف المراجعة (ضبط + كبرى + صغرى)</span>
+              <span className="font-semibold text-[#0D1117] tabular-nums">
+                {formatPages(parsedReviewTotal)} صفحة
+              </span>
+            </div>
             <div className="flex items-center justify-between text-xs text-neutral-600">
               <span>إجمالي الهدف اليومي</span>
               <span className="font-bold text-[#0D1117] tabular-nums">

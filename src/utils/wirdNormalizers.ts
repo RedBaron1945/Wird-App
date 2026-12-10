@@ -1,115 +1,197 @@
 /**
  * دوال «التطبيع» (Normalization): تحويل مستندات Firestore الخام إلى أنواع التطبيق.
- *
- * لماذا نحتاجها؟ لأن البيانات في Firestore قد تكون ناقصة أو قديمة الشكل، فهذه الدوال
- * تضمن أن كل حقل له قيمة صحيحة (قيمة افتراضية آمنة عند غيابه) قبل وصوله للواجهة.
+ * || لماذا؟ البيانات في Firestore قد تكون ناقصة أو بشكل قديم، فهذه الدوال تضمن
+ * أن لكل حقل قيمة صحيحة (قيمة افتراضية آمنة عند غيابه) قبل وصوله للواجهة.
  */
-import { LINKED_STUDENTS, LINKED_SUPERVISORS } from '../data/linkedAccounts';
 import {
+  DEFAULT_STUDENT_TARGET,
+  LINKED_STUDENTS,
+  LINKED_SUPERVISORS,
+  UNIFIED_TARGET_POLICY_VERSION,
+} from '../data/linkedAccounts';
+import {
+  CircleRecord,
   DailyWirdEntry,
   StudentProfile,
   SupervisorProfile,
   WirdCategoryItem,
-  WirdEntryPayload,
 } from '../types';
 import { getTodayISO } from './wirdFormat';
 
-type RawDoc = Record<string, unknown>;
-
-/** يُرجع النص إن كان غير فارغ، وإلا undefined (لاستخدامه مع ??) */
-function pickString(value: unknown): string | undefined {
+/** يُرجع النص إن لم يكن فارغًا، وإلا undefined (للاستخدام مع ??) */
+function pickNonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value : undefined;
 }
 
-function pickNumber(value: unknown): number | undefined {
-  return typeof value === 'number' ? value : undefined;
-}
-
-/** الاسم من المستند، أو من الحسابات المرتبطة، أو من بداية البريد الإلكتروني */
-function resolveName(
-  data: RawDoc,
-  linkedName: string | undefined,
-  email: string,
-  fallback: string,
-) {
-  return (
-    pickString(data.name) ??
-    linkedName ??
-    pickString(data.fullName) ??
-    (email.split('@')[0] || fallback)
-  );
-}
-
-export function normalizeStudentDoc(id: string, data: RawDoc, fallbackEmail = ''): StudentProfile {
+/** مستند students خام ← StudentProfile (مع الحسابات المرتبطة كقيم احتياطية) */
+export function normalizeStudentDoc(
+  id: string,
+  data: Record<string, unknown>,
+  fallbackEmail = '',
+): StudentProfile {
   const linked = LINKED_STUDENTS[id];
-  const rawTarget = (data.target ?? {}) as RawDoc;
+  const rawTarget = (data.target ?? {}) as Record<string, unknown>;
+  const policyVersion =
+    typeof data.targetPolicyVersion === 'string' ? data.targetPolicyVersion : undefined;
+
+  const resolvedName =
+    pickNonEmptyString(data.name) ??
+    linked?.name ??
+    pickNonEmptyString(data.fullName) ??
+    (fallbackEmail.split('@')[0] || 'طالب');
+
+  // تطبيق الأهداف الموحّدة فورًا للطلاب الذين لم تُحدَّث مستنداتهم بعد لإصدار السياسة الموحّدة
+  if (policyVersion !== UNIFIED_TARGET_POLICY_VERSION) {
+    return {
+      id,
+      name: resolvedName,
+      email: pickNonEmptyString(data.email) ?? (fallbackEmail || linked?.email || ''),
+      circle: pickNonEmptyString(data.circle) ?? linked?.circle ?? '',
+      disabled: Boolean(data.disabled),
+      lastLoginAt: pickNonEmptyString(data.lastLoginAt),
+      target: { ...DEFAULT_STUDENT_TARGET },
+      targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
+    };
+  }
+
+  const hasExplicitSplit =
+    typeof rawTarget.dabtPages === 'number' ||
+    typeof rawTarget.majorReviewPages === 'number' ||
+    typeof rawTarget.minorReviewPages === 'number';
+
+  const hasLegacyReviewField =
+    typeof rawTarget.totalReviewPages === 'number' || typeof data.totalReviewPages === 'number';
+
+  const totalHifzPages =
+    typeof rawTarget.totalHifzPages === 'number'
+      ? Math.max(0, rawTarget.totalHifzPages)
+      : typeof data.totalHifzPages === 'number'
+        ? Math.max(0, data.totalHifzPages)
+        : DEFAULT_STUDENT_TARGET.totalHifzPages;
+
+  const dabtPages = hasExplicitSplit
+    ? Math.max(0, typeof rawTarget.dabtPages === 'number' ? rawTarget.dabtPages : 0)
+    : !hasLegacyReviewField
+      ? DEFAULT_STUDENT_TARGET.dabtPages
+      : undefined;
+
+  const majorReviewPages = hasExplicitSplit
+    ? Math.max(0, typeof rawTarget.majorReviewPages === 'number' ? rawTarget.majorReviewPages : 0)
+    : !hasLegacyReviewField
+      ? DEFAULT_STUDENT_TARGET.majorReviewPages
+      : undefined;
+
+  const minorReviewPages = hasExplicitSplit
+    ? Math.max(0, typeof rawTarget.minorReviewPages === 'number' ? rawTarget.minorReviewPages : 0)
+    : !hasLegacyReviewField
+      ? DEFAULT_STUDENT_TARGET.minorReviewPages
+      : undefined;
+
+  const totalReviewPages = hasExplicitSplit
+    ? (dabtPages ?? 0) + (majorReviewPages ?? 0) + (minorReviewPages ?? 0)
+    : typeof rawTarget.totalReviewPages === 'number'
+      ? Math.max(0, rawTarget.totalReviewPages)
+      : typeof data.totalReviewPages === 'number'
+        ? Math.max(0, data.totalReviewPages)
+        : DEFAULT_STUDENT_TARGET.totalReviewPages;
 
   return {
     id,
-    name: resolveName(data, linked?.name, fallbackEmail, 'طالب'),
-    email: pickString(data.email) ?? (fallbackEmail || linked?.email || ''),
-    currentSurah: pickString(data.currentSurah) ?? linked?.currentSurah ?? 'القرآن الكريم',
+    name: resolvedName,
+    email: pickNonEmptyString(data.email) ?? (fallbackEmail || linked?.email || ''),
+    circle: pickNonEmptyString(data.circle) ?? linked?.circle ?? '',
+    disabled: Boolean(data.disabled),
+    lastLoginAt: pickNonEmptyString(data.lastLoginAt),
     target: {
-      // الهدف قد يكون داخل target (الشكل الحالي) أو في جذر المستند (شكل قديم)
-      totalHifzPages:
-        pickNumber(rawTarget.totalHifzPages) ??
-        pickNumber(data.totalHifzPages) ??
-        linked?.target.totalHifzPages ??
-        20,
-      totalReviewPages:
-        pickNumber(rawTarget.totalReviewPages) ??
-        pickNumber(data.totalReviewPages) ??
-        linked?.target.totalReviewPages ??
-        120,
+      totalHifzPages,
+      ...(dabtPages !== undefined ? { dabtPages } : {}),
+      ...(majorReviewPages !== undefined ? { majorReviewPages } : {}),
+      ...(minorReviewPages !== undefined ? { minorReviewPages } : {}),
+      totalReviewPages,
     },
+    targetPolicyVersion: policyVersion,
   };
 }
 
+/** مستند supervisors خام ← SupervisorProfile */
 export function normalizeSupervisorDoc(
   id: string,
-  data: RawDoc,
+  data: Record<string, unknown>,
   fallbackEmail = '',
 ): SupervisorProfile {
   const linked = LINKED_SUPERVISORS[id];
+
+  const resolvedName =
+    pickNonEmptyString(data.name) ??
+    linked?.name ??
+    pickNonEmptyString(data.fullName) ??
+    (fallbackEmail.split('@')[0] || 'مشرف');
+
   return {
     id,
-    name: resolveName(data, linked?.name, fallbackEmail, 'مشرف'),
-    email: pickString(data.email) ?? (fallbackEmail || linked?.email || ''),
-    title: pickString(data.title) ?? linked?.title ?? 'مشرف الحلقة',
+    name: resolvedName,
+    email: pickNonEmptyString(data.email) ?? (fallbackEmail || linked?.email || ''),
+    title: pickNonEmptyString(data.title) ?? linked?.title ?? 'مشرف الحلقة',
+    circle: pickNonEmptyString(data.circle) ?? linked?.circle ?? '',
+    disabled: Boolean(data.disabled),
+    lastLoginAt: pickNonEmptyString(data.lastLoginAt),
   };
 }
 
+/** مستند circles خام ← CircleRecord */
+export function normalizeCircleDoc(id: string, data: Record<string, unknown>): CircleRecord {
+  return {
+    id,
+    name: pickNonEmptyString(data.name) ?? 'حلقة بدون اسم',
+    supervisorId: pickNonEmptyString(data.supervisorId) ?? '',
+    createdAt: pickNonEmptyString(data.createdAt),
+  };
+}
+
+/** خانة ورد خام ← WirdCategoryItem (تدعم النطاق الواحد القديم والنطاقات المتعددة) */
 function normalizeWirdCategoryItem(raw: unknown): WirdCategoryItem {
-  const obj = (raw ?? {}) as RawDoc;
+  const obj = (raw ?? {}) as Record<string, unknown>;
+  const rawRanges = Array.isArray(obj.ranges) ? obj.ranges : undefined;
+  const ranges = rawRanges
+    ? rawRanges
+        .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+        .filter(
+          (r) =>
+            typeof r.pages === 'number' &&
+            r.pages > 0 &&
+            Boolean(r.startVerse) &&
+            Boolean(r.endVerse),
+        )
+        .map((r) => ({
+          pages: r.pages as number,
+          linesCount: typeof r.linesCount === 'number' ? r.linesCount : undefined,
+          startVerse: r.startVerse as NonNullable<WirdCategoryItem['startVerse']>,
+          endVerse: r.endVerse as NonNullable<WirdCategoryItem['endVerse']>,
+          note: typeof r.note === 'string' && r.note.trim() ? r.note : undefined,
+        }))
+    : undefined;
+
   return {
     completed: Boolean(obj.completed),
-    pages: pickNumber(obj.pages) ?? 0,
-    linesCount: pickNumber(obj.linesCount),
+    pages: typeof obj.pages === 'number' ? obj.pages : 0,
+    linesCount: typeof obj.linesCount === 'number' ? obj.linesCount : undefined,
     startVerse: obj.startVerse as WirdCategoryItem['startVerse'],
     endVerse: obj.endVerse as WirdCategoryItem['endVerse'],
-    note: typeof obj.note === 'string' ? obj.note : undefined,
+    ...(ranges && ranges.length > 0 ? { ranges } : {}),
+    note: typeof obj.note === 'string' && obj.note.trim() ? obj.note : undefined,
   };
 }
 
-export function normalizeWirdEntryDoc(id: string, data: RawDoc): DailyWirdEntry {
+/** مستند wird_entries خام ← DailyWirdEntry */
+export function normalizeWirdEntryDoc(id: string, data: Record<string, unknown>): DailyWirdEntry {
   return {
     id,
-    studentId: pickString(data.studentId) ?? '',
-    date: pickString(data.date) ?? getTodayISO(),
+    studentId: typeof data.studentId === 'string' ? data.studentId : '',
+    date: typeof data.date === 'string' ? data.date : getTodayISO(),
     hifz: normalizeWirdCategoryItem(data.hifz),
     dabt: normalizeWirdCategoryItem(data.dabt),
     majorReview: normalizeWirdCategoryItem(data.majorReview),
     minorReview: normalizeWirdCategoryItem(data.minorReview),
-    submittedAt: pickString(data.submittedAt) ?? new Date().toISOString(),
+    submittedAt: typeof data.submittedAt === 'string' ? data.submittedAt : new Date().toISOString(),
   };
-}
-
-/**
- * يستخرج اسم السورة التي وصل إليها الطالب من تسجيل اليوم (آية النهاية لأول خانة مكتملة)،
- * لتحديث حقل currentSurah في ملفه. الأولوية: الحفظ ثم الضبط ثم الصغرى ثم الكبرى.
- */
-export function extractActiveSurahFromPayload(payload: WirdEntryPayload): string | undefined {
-  const ordered = [payload.hifz, payload.dabt, payload.minorReview, payload.majorReview];
-  const item = ordered.find((i) => i.completed && i.endVerse?.chapterNameArabic);
-  return item ? `سورة ${item.endVerse!.chapterNameArabic}` : undefined;
 }

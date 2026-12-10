@@ -1,41 +1,45 @@
 /**
- * شريط التنقل بين الأسابيع (السابق / التالي / العودة للحالي) مع ملخص الأسبوع المعروض:
- * عدد الأيام المسجلة وصفحات الحفظ والمراجعة.
+ * شريط التنقل بين الأسابيع وملخص الأسبوع مع شريط التقدم داخل صفحة «سجل أيامي».
  */
-import { AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
-import { formatPages } from '../../utils/wirdFormat';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { formatArabicDays, formatPages } from '../../utils/wirdFormat';
 import { WeekHistoryGroup } from '../../utils/wirdStats';
 
 interface StudentWeekNavigatorProps {
   activeWeek: WeekHistoryGroup;
+  weekOffset: number;
   onPreviousWeek: () => void;
   onNextWeek: () => void;
   onResetCurrentWeek: () => void;
 }
 
+// أزرار التنقل بين الأسابيع (السابق/التالي) مع عرض نطاق الأسبوع
 export function StudentWeekNavigator({
   activeWeek,
+  weekOffset,
   onPreviousWeek,
   onNextWeek,
   onResetCurrentWeek,
 }: StudentWeekNavigatorProps) {
-  // في الأسبوع الحالي نعطّل زر «التالي» ونخفي زر «العودة للحالي»
-  const isCurrentWeek = activeWeek.weekOffset === 0;
+  const available = activeWeek.availableDaysCount;
+  const logged = Math.min(activeWeek.loggedDaysCount, available || activeWeek.loggedDaysCount);
+  const progressPercent = available > 0 ? Math.min(100, Math.round((logged / available) * 100)) : 0;
+  const isCurrentWeek = weekOffset === 0;
+  const hasLoggedPages = activeWeek.totalPages > 0;
+
   return (
     <div className="px-4 sm:px-6 py-4 bg-[#F7F8FA] border-b border-neutral-200 space-y-3">
       <div className="flex items-center justify-between gap-2 sm:gap-4">
-        {/* زر الأسبوع السابق (السهم لليمين لأن اتجاه الصفحة عربي) */}
         <button
           type="button"
           onClick={onPreviousWeek}
-          className="min-h-[40px] px-3 rounded-xl bg-white border border-neutral-200 hover:border-[#0D1117] text-xs font-semibold text-[#0D1117] flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+          className="min-h-[40px] min-w-[40px] px-3 rounded-xl bg-white border border-neutral-200 hover:border-[#0D1117] text-xs font-semibold text-[#0D1117] flex items-center justify-center gap-1 transition-colors cursor-pointer shrink-0"
           aria-label="الأسبوع السابق"
         >
           <ChevronRight size={16} />
           <span className="hidden sm:inline">الأسبوع السابق</span>
         </button>
 
-        {/* عنوان الأسبوع ومدى تاريخه */}
         <div className="text-center min-w-0">
           <div className="flex items-center justify-center gap-2 flex-wrap">
             <h2 className="font-display text-sm sm:text-base font-bold text-[#0D1117]">
@@ -56,12 +60,16 @@ export function StudentWeekNavigator({
           </div>
         </div>
 
-        {/* زر الأسبوع التالي */}
         <button
           type="button"
           disabled={isCurrentWeek}
+          aria-disabled={isCurrentWeek}
           onClick={onNextWeek}
-          className="min-h-[40px] px-3 rounded-xl bg-white border border-neutral-200 hover:border-[#0D1117] disabled:opacity-40 disabled:hover:border-neutral-200 disabled:cursor-not-allowed text-xs font-semibold text-[#0D1117] flex items-center gap-1 transition-colors cursor-pointer shrink-0"
+          className={`min-h-[40px] min-w-[40px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1 transition-colors shrink-0 ${
+            isCurrentWeek
+              ? 'bg-neutral-100 border-neutral-200/80 text-neutral-300 cursor-not-allowed'
+              : 'bg-white border-neutral-200 hover:border-[#0D1117] text-[#0D1117] cursor-pointer'
+          }`}
           aria-label="الأسبوع التالي"
         >
           <span className="hidden sm:inline">الأسبوع التالي</span>
@@ -69,31 +77,43 @@ export function StudentWeekNavigator({
         </button>
       </div>
 
-      {/* ملخص الأسبوع: الأيام المسجلة ومجموع الصفحات */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-neutral-200/80 text-xs text-neutral-600 tabular-nums">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <div className="pt-2.5 border-t border-neutral-200/80 space-y-2 text-xs text-neutral-600 tabular-nums">
+        <div className="flex items-center justify-between gap-2">
           <span>
             المسجل:{' '}
             <strong className="text-[#0D1117]">
-              {activeWeek.loggedDaysCount} من {activeWeek.dates.length} أيام
+              {activeWeek.loggedDaysCount} من {formatArabicDays(available, 'gen')}
             </strong>
           </span>
-          {activeWeek.unloggedDaysCount > 0 && (
-            <span className="inline-flex items-center gap-1 text-amber-700 font-medium">
-              <AlertCircle size={13} />
-              <span>{activeWeek.unloggedDaysCount} لم يُسجّل</span>
-            </span>
+          {available > 0 && activeWeek.loggedDaysCount >= available && (
+            <span className="text-emerald-700 font-semibold">مكتمل ✓</span>
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span>حفظ {formatPages(activeWeek.hifzPages)} ص</span>
-          <span aria-hidden="true">·</span>
-          <span>مراجعة {formatPages(activeWeek.reviewPages)} ص</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-bold text-[#0D1117]">
-            الإجمالي {formatPages(activeWeek.totalPages)} صفحة
-          </span>
+
+        <div
+          className="h-2 w-full rounded-full bg-neutral-200/90 overflow-hidden"
+          role="progressbar"
+          aria-valuenow={progressPercent}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-label="نسبة أيام الأسبوع المسجلة"
+        >
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${
+              progressPercent >= 100 ? 'bg-emerald-600' : 'bg-[#E65300]'
+            }`}
+            style={{ width: `${progressPercent}%` }}
+          />
         </div>
+
+        {hasLoggedPages && (
+          <div className="text-neutral-700">
+            حفظ {formatPages(activeWeek.hifzPages)} · مراجعة {formatPages(activeWeek.reviewPages)} ·{' '}
+            <strong className="text-[#0D1117]">
+              الإجمالي {formatPages(activeWeek.totalPages)} صفحة
+            </strong>
+          </div>
+        )}
       </div>
     </div>
   );

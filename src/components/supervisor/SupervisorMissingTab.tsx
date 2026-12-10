@@ -1,11 +1,10 @@
 /**
- * تبويب «لم يسجلوا»: الطلاب الذين لم يسجّلوا وردهم في اليوم المرجعي،
- * مرتّبين بحيث يظهر الأطول انقطاعًا أولًا.
+ * تبويب الطلاب الذين لم يسجلوا الورد في اليوم المرجعي المحدد.
  */
 import { CheckCircle2, ChevronLeft, UserX } from 'lucide-react';
 import { StudentProfile } from '../../types';
 import { formatArabicDateFull, formatArabicDateShort } from '../../utils/wirdFormat';
-import { SupervisorStudentRow } from './supervisorShared';
+import { SupervisorStudentRow } from './SupervisorRankingTab';
 
 interface SupervisorMissingTabProps {
   missingStudents: SupervisorStudentRow[];
@@ -14,6 +13,7 @@ interface SupervisorMissingTabProps {
   onEditTarget: (student: StudentProfile) => void;
 }
 
+// تبويب «المتأخرون»: الطلاب الذين لم يسجّلوا وردهم في اليوم المختار
 export function SupervisorMissingTab({
   missingStudents,
   referenceDate,
@@ -22,7 +22,6 @@ export function SupervisorMissingTab({
 }: SupervisorMissingTabProps) {
   return (
     <section className="bg-white border border-neutral-200/90 rounded-3xl overflow-hidden">
-      {/* العنوان وعدد الطلاب غير المسجلين */}
       <div className="p-5 sm:p-6 border-b border-neutral-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
           <h2 className="font-display text-lg font-bold text-[#0D1117]">
@@ -35,7 +34,6 @@ export function SupervisorMissingTab({
         </div>
       </div>
 
-      {/* إن سجّل الجميع نعرض رسالة تهنئة، وإلا نعرض قائمة المتأخرين */}
       {missingStudents.length === 0 ? (
         <div className="p-10 text-center">
           <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto mb-3">
@@ -50,7 +48,6 @@ export function SupervisorMissingTab({
         </div>
       ) : (
         <div className="divide-y divide-neutral-100">
-          {/* لكل طالب: اسمه وآخر يوم سجّل فيه ونسبة هدفه، مع زر الجدول وزر الهدف */}
           {missingStudents.map(({ student, stats }) => (
             <div
               key={student.id}

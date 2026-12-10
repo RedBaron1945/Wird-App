@@ -1,0 +1,164 @@
+/**
+ * مزامنة وتهيئة الحسابات المرتبطة لمرة واحدة في Firestore بدفعة واحدة (Batch)
+ * دون إعادة إنشاء أي طالب حذفه الدعم الفني لاحقًا.
+ */
+import { doc, getDoc, writeBatch } from 'firebase/firestore';
+import {
+  DEFAULT_STUDENT_TARGET,
+  LINKED_STUDENTS,
+  SUPERVISOR_UID,
+  TAKWEEN_NASEEM_CIRCLE,
+  UNIFIED_TARGET_POLICY_VERSION,
+} from '../data/linkedAccounts';
+import { db } from '../firebase';
+import { CircleRecord, StudentProfile } from '../types';
+
+// الطلاب الذين حدّثنا أهدافهم في هذه الجلسة (لتجنب التكرار)
+const migratedTargetStudentIds = new Set<string>();
+
+// علامة في Firestore وأخرى محلية تدلّان على أن الإضافة الأولية تمت، فلا تتكرر
+const SEED_DOC_ID = 'linked_students_seed_takween_v1';
+const LOCAL_SEED_KEY = 'wird_linked_students_seed_takween_v1';
+
+/**
+ * يضيف الطلاب المرتبطين الناقصين إلى Firestore مرة واحدة فقط (للدعم الفني أو المشرف).
+ * يرجع قائمة الطلاب الذين أُضيفوا حديثًا.
+ */
+export async function seedMissingLinkedStudentsOnce(options: {
+  role: 'support' | 'supervisor';
+  existingStudentIds: Set<string>;
+  existingCircles?: CircleRecord[];
+}): Promise<StudentProfile[]> {
+  const { role, existingStudentIds, existingCircles } = options;
+
+  const missingStudents = Object.values(LINKED_STUDENTS).filter(
+    (student) => !existingStudentIds.has(student.id),
+  );
+  const needsCircle =
+    role === 'support' &&
+    Array.isArray(existingCircles) &&
+    !existingCircles.some((c) => c.name.trim() === TAKWEEN_NASEEM_CIRCLE);
+
+  if (missingStudents.length === 0 && !needsCircle) {
+    return [];
+  }
+
+  try {
+    if (window.localStorage.getItem(LOCAL_SEED_KEY) === 'done') {
+      return [];
+    }
+  } catch {
+    // تجاهل تعذّر الوصول إلى localStorage
+  }
+
+  // التحقق من مستند التهيئة في Firestore لمرة واحدة حتى لا نعيد طلابًا حذفهم الدعم لاحقًا
+  try {
+    const seedSnap = await getDoc(doc(db, 'settings', SEED_DOC_ID));
+    if (seedSnap.exists()) {
+      try {
+        window.localStorage.setItem(LOCAL_SEED_KEY, 'done');
+      } catch {
+        // تجاهل
+      }
+      return [];
+    }
+  } catch {
+    // في حال تعذّر القراءة نتابع بأمان فقط إن وُجدت حسابات ناقصة
+  }
+
+  try {
+    const batch = writeBatch(db);
+    for (const student of missingStudents) {
+      batch.set(
+        doc(db, 'students', student.id),
+        {
+          id: student.id,
+          name: student.name,
+          email: student.email,
+          circle: student.circle,
+          target: student.target,
+          targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
+          role: 'student',
+        },
+        { merge: true },
+      );
+    }
+
+    if (needsCircle) {
+      batch.set(
+        doc(db, 'circles', 'takween-al-naseem'),
+        {
+          id: 'takween-al-naseem',
+          name: TAKWEEN_NASEEM_CIRCLE,
+          supervisorId: SUPERVISOR_UID,
+          createdAt: new Date().toISOString(),
+        },
+        { merge: true },
+      );
+    }
+
+    if (role === 'support') {
+      batch.set(doc(db, 'settings', SEED_DOC_ID), {
+        seededAt: new Date().toISOString(),
+        circle: TAKWEEN_NASEEM_CIRCLE,
+        count: Object.keys(LINKED_STUDENTS).length,
+      });
+    }
+
+    await batch.commit();
+
+    try {
+      window.localStorage.setItem(LOCAL_SEED_KEY, 'done');
+    } catch {
+      // تجاهل
+    }
+
+    return missingStudents;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * توحيد أهداف جميع الطلاب الحاليين في Firestore لمرة واحدة فقط (1 حفظ، 20 كبرى، 15 صغرى، 0 ضبط)
+ * عبر حقل الإصدار targetPolicyVersion، بحيث تُحفظ أي تعديلات فردية لاحقة من المشرف أو الدعم دون استبدالها.
+ */
+export async function migrateStudentTargetsIfNeeded(
+  docs: { id: string; rawData: Record<string, unknown> }[],
+): Promise<void> {
+  const pending = docs.filter(
+    ({ id, rawData }) =>
+      Boolean(id) &&
+      !migratedTargetStudentIds.has(id) &&
+      rawData.targetPolicyVersion !== UNIFIED_TARGET_POLICY_VERSION,
+  );
+
+  if (pending.length === 0) return;
+
+  for (const item of pending) {
+    migratedTargetStudentIds.add(item.id);
+  }
+
+  const CHUNK_SIZE = 400;
+  try {
+    for (let i = 0; i < pending.length; i += CHUNK_SIZE) {
+      const chunk = pending.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const item of chunk) {
+        batch.set(
+          doc(db, 'students', item.id),
+          {
+            target: { ...DEFAULT_STUDENT_TARGET },
+            targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
+          },
+          { merge: true },
+        );
+      }
+      await batch.commit();
+    }
+  } catch {
+    for (const item of pending) {
+      migratedTargetStudentIds.delete(item.id);
+    }
+  }
+}

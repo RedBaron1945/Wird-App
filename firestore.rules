@@ -6,29 +6,161 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isSupervisor() {
+    function isSupport() {
+      return isSignedIn() && request.auth.uid == 'lSInGaCCBYaIs78ixqdmn7woXdu2';
+    }
+
+    // المشرف الأصلي (معرّفه ثابت) — يُنشئ مستنده بنفسه عند أول دخول
+    function isLegacySupervisor() {
       return isSignedIn() && request.auth.uid == 'x5ic0kd5v4ehCC2kenFMkbN4NgA2';
+    }
+
+    // مشرف = المشرف الأصلي، أو حساب أنشأه الدعم في supervisors وغير معطَّل
+    function isSupervisor() {
+      return isSignedIn() && (
+        isLegacySupervisor() ||
+        (
+          exists(/databases/$(database)/documents/supervisors/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/supervisors/$(request.auth.uid)).data.get('disabled', false) != true
+        )
+      );
+    }
+
+    function isSelf(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // هل يغيّر هذا التعديل أحد الحقول المذكورة؟ (للمستند الموجود مسبقًا)
+    function changesAny(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // المستخدم يعدّل مستنده بنفسه: لا يحق له تفعيل حسابه إن عطّله الدعم،
+    // ولا ترقية دوره (الدور في مستند الطالب يبقى student)
+    function isSafeStudentSelfWrite() {
+      return request.resource.data.get('disabled', false) != true &&
+        request.resource.data.get('role', 'student') == 'student';
+    }
+
+    function isValidDateISO(dateStr) {
+      return dateStr is string && dateStr.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function parseDateISO(dateStr) {
+      return timestamp.date(
+        int(dateStr[0:4]),
+        int(dateStr[5:7]),
+        int(dateStr[8:10])
+      );
+    }
+
+    function parseCutoffMinutes(timeStr) {
+      return (timeStr is string && timeStr.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$'))
+        ? (int(timeStr[0:2]) * 60 + int(timeStr[3:5]))
+        : 960;
+    }
+
+    // إعدادات المهلة الأسبوعية (مستند settings/wird_deadline)، أو {} إن لم يوجد
+    function deadlineSettings() {
+      let path = /databases/$(database)/documents/settings/wird_deadline;
+      return exists(path) ? get(path).data : {};
+    }
+
+    // يوم إغلاق التسجيل (0 = الأحد ... 6 = السبت)، والافتراضي الخميس (4)
+    function cutoffDayOfWeek(settings) {
+      let rawDow = settings.get('cutoffDayOfWeek', 4);
+      return (rawDow is int && rawDow >= 0 && rawDow <= 6) ? rawDow : 4;
+    }
+
+    // آخر يوم أُغلق تسجيله: يوم الإغلاق الماضي (أو اليوم إن تجاوزنا وقت الإغلاق)
+    function lastLockedDate(nowRiyadh, cutoffDow, cutMinutes) {
+      let todayRiyadh = nowRiyadh.date();
+      let todayDow = nowRiyadh.dayOfWeek() % 7;
+      let nowMinutes = nowRiyadh.hours() * 60 + nowRiyadh.minutes();
+      let daysSince = (todayDow - cutoffDow + 7) % 7;
+      return (daysSince == 0)
+        ? ((nowMinutes >= cutMinutes) ? todayRiyadh : (todayRiyadh - duration.value(7, 'd')))
+        : (todayRiyadh - duration.value(daysSince, 'd'));
+    }
+
+    // هل يسمح بالتسجيل لهذا التاريخ؟ لا تسجيل للمستقبل، ولا لما قبل آخر إغلاق (إن كانت المهلة مفعّلة).
+    // التوقيت بتوقيت الرياض (UTC+3).
+    // (مقسّمة على عدة دوال لأن Firestore لا يسمح بأكثر من 10 متغيرات let في الدالة الواحدة)
+    function isWithinWeeklyDeadline(entryTs) {
+      let nowRiyadh = request.time + duration.value(3, 'h');
+      let settings = deadlineSettings();
+      let deadlineEnabled = settings.get('enabled', false) == true;
+      let cutMinutes = parseCutoffMinutes(settings.get('cutoffTime', '16:00'));
+      return entryTs <= nowRiyadh.date() && (
+        !deadlineEnabled ||
+        entryTs > lastLockedDate(nowRiyadh, cutoffDayOfWeek(settings), cutMinutes)
+      );
+    }
+
+    function canStudentWriteWirdEntry(entryId) {
+      let data = request.resource.data;
+      return isSignedIn() &&
+        data.studentId == request.auth.uid &&
+        isValidDateISO(data.date) &&
+        entryId == request.auth.uid + '_' + data.date &&
+        (parseDateISO(data.date).dayOfWeek() % 7) <= 3 &&
+        isWithinWeeklyDeadline(parseDateISO(data.date));
     }
 
     match /students/{studentId} {
       allow read: if isSignedIn();
-      allow write: if isSupervisor() || (isSignedIn() && request.auth.uid == studentId);
+      allow create: if isSupport() || isSupervisor() ||
+        (isSelf(studentId) && isSafeStudentSelfWrite());
+      allow update: if isSupport() || isSupervisor() ||
+        (isSelf(studentId) && isSafeStudentSelfWrite() && !changesAny(['disabled']));
+      allow delete: if isSupport();
     }
 
+    // إنشاء مشرف جديد للدعم فقط (وإلا لاستطاع أي طالب أن يجعل نفسه مشرفًا).
+    // المشرف يحدّث مستنده (مثل وقت آخر دخول) دون تغيير الدور أو حالة التعطيل.
     match /supervisors/{supervisorId} {
       allow read: if isSignedIn();
-      allow write: if isSupervisor() || (isSignedIn() && request.auth.uid == supervisorId);
+      allow create: if isSupport() || (isLegacySupervisor() && isSelf(supervisorId));
+      allow update: if isSupport() || (isLegacySupervisor() && isSelf(supervisorId)) ||
+        (isSelf(supervisorId) && !changesAny(['disabled', 'role']));
+      allow delete: if isSupport();
     }
 
+    // users يحدد الدور وحالة التعطيل عند الدخول، فلا يكتبه إلا الدعم (والمشرف الأصلي لمستنده)
     match /users/{userId} {
       allow read: if isSignedIn();
-      allow write: if isSupervisor() || (isSignedIn() && request.auth.uid == userId);
+      allow create, update: if isSupport() || (isLegacySupervisor() && isSelf(userId));
+      allow delete: if isSupport();
+    }
+
+    match /circles/{circleId} {
+      allow read: if isSignedIn();
+      allow write: if isSupport();
     }
 
     match /wird_entries/{entryId} {
       allow read: if isSignedIn();
-      allow create, update: if isSupervisor() || (isSignedIn() && request.resource.data.studentId == request.auth.uid);
-      allow delete: if isSupervisor();
+      allow create, update: if isSupport() || isSupervisor() || canStudentWriteWirdEntry(entryId);
+      allow delete: if isSupport() || isSupervisor();
+    }
+
+    match /push_tokens/{userId} {
+      allow read: if isSupport() || isSupervisor() || (isSignedIn() && request.auth.uid == userId);
+      allow create, update, delete: if isSupport() || (isSignedIn() && request.auth.uid == userId);
+    }
+
+    match /notifications/{notificationId} {
+      allow read: if isSignedIn();
+      allow create, delete: if isSupport() || isSupervisor();
+      allow update: if isSupport() || isSupervisor() || (
+        isSignedIn() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy'])
+      );
+    }
+
+    match /settings/{settingId} {
+      allow read: if isSignedIn();
+      allow write: if isSupport();
     }
   }
 }

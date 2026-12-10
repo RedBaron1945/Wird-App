@@ -1,0 +1,14 @@
+name = "wird-push-worker"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "wird-app-6e2d2"
+# الرابط العام لتطبيقك بـ https:// (يُفتح عند النقر على الإشعار والتطبيق مغلق)
+APP_PUBLIC_URL = "https://wrd-app.bbrys005.workers.dev"
+# نطاقات تطبيقك المسموح لها بالاتصال بالـ Worker (مفصولة بفاصلة — بدون شرطة مائلة في النهاية)
+ALLOWED_ORIGINS = "https://wrd-app.bbrys005.workers.dev,https://ais-pre-z6qx6e2w5fwyf57i6oliwh-628327262050.europe-west1.run.app,https://ais-dev-z6qx6e2w5fwyf57i6oliwh-628327262050.europe-west1.run.app"
+
+# يعمل كل ساعة ليتحقق من وقت التذكير اليومي والتنبيه قبل المهلة الأسبوعية من Firestore (قراءتان فقط في الساعات غير المستهدفة)
+[triggers]
+crons = ["0 * * * *"]

@@ -1,64 +1,83 @@
 /**
- * السياق المركزي (React Context) للتطبيق.
- *
- * يجمع هوكين في مكان واحد ويوفّر نتيجتهما لكل المكوّنات عبر useWird():
- *   - useAuthSession  → من المستخدم الحالي؟ (تسجيل الدخول/الخروج)
- *   - useFirestoreSync → بيانات الطلاب والسجلات + دوال الحفظ
- * إضافةً إلى دوال قراءة مساعدة: getEntryForDate و getStudentStats.
- *
- * بهذا لا يحتاج أي مكوّن لتمرير البيانات يدويًا عبر الطبقات (Prop drilling).
+ * السياق المركزي (Context) لتطبيق «ورد»؛ يركّب المصادقة والمزامنة السحابية ويوفر دوال القراءة للحالة.
  */
 import React, { createContext, useCallback, useContext, useMemo } from 'react';
+import { LINKED_STUDENTS } from '../data/linkedAccounts';
 import { LoginResult, useAuthSession } from '../hooks/useAuthSession';
-import { useFirestoreSync } from '../hooks/useFirestoreSync';
+import { useFirestoreSync, WirdEntryPayload } from '../hooks/useFirestoreSync';
 import {
   AuthUser,
   DailyWirdEntry,
   StudentProfile,
   StudentStats,
   StudentTarget,
-  WirdEntryPayload,
+  WeeklyDeadlineSettings,
 } from '../types';
+import { isStudentDateBlocked } from '../utils/wirdDeadline';
 import { getTodayISO } from '../utils/wirdFormat';
 import { computeStudentStats, getEntryTotalPages } from '../utils/wirdStats';
 
+// كل ما يوفّره السياق للمكوّنات: المستخدم، البيانات، ودوال الدخول والتسجيل
 interface WirdContextValue {
   currentUser: AuthUser | null;
   authLoading: boolean;
-  firestoreBlocked: boolean;
+  authNotice: string | null;
+  firestoreWarning: string | null;
   retryFirestoreSync: () => void;
   students: StudentProfile[];
   entries: DailyWirdEntry[];
+  deadlineSettings: WeeklyDeadlineSettings;
+  loadedSinceDate: string;
+  loadingOlderEntries: boolean;
+  loadOlderEntries: (targetDateISO?: string) => Promise<void>;
   login: (email: string, password: string) => Promise<LoginResult>;
   logout: () => Promise<void>;
-  submitWirdEntry: (studentId: string, date: string, payload: WirdEntryPayload) => Promise<void>;
+  submitWirdEntry: (studentId: string, date: string, payload: WirdEntryPayload) => Promise<boolean>;
   updateStudentTarget: (studentId: string, target: StudentTarget) => Promise<void>;
-  /** تسجيل طالب في تاريخ معيّن (undefined إن لم يسجّل) */
   getEntryForDate: (studentId: string, date: string) => DailyWirdEntry | undefined;
   getStudentStats: (studentId: string, referenceDate?: string) => StudentStats | undefined;
 }
 
+// السياق نفسه (قيمته null خارج WirdProvider)
 const WirdContext = createContext<WirdContextValue | null>(null);
 
+/**
+ * المزوّد الرئيسي: يجمع هوك الجلسة وهوك المزامنة في مكان واحد،
+ * ويغلّف التطبيق كله في App.tsx حتى تصل البيانات لأي مكوّن.
+ */
 export function WirdProvider({ children }: { children: React.ReactNode }) {
-  const { currentUser, authLoading, login, logout: signOutSession } = useAuthSession();
+  const { currentUser, authLoading, authNotice, login, logout: signOutSession } = useAuthSession();
   const {
     students,
     entries,
-    firestoreBlocked,
+    deadlineSettings,
+    loadedSinceDate,
+    loadingOlderEntries,
+    loadOlderEntries,
+    firestoreWarning,
     clearWarning,
     retryFirestoreSync,
-    submitWirdEntry,
+    submitWirdEntry: rawSubmitWirdEntry,
     updateStudentTarget,
   } = useFirestoreSync(currentUser);
 
-  // إن كان المستخدم طالبًا نأخذ أحدث نسخة من ملفه من قائمة الطلاب المتزامنة
-  // (مثلًا: إذا عدّل المشرف هدفه يظهر التعديل عنده فورًا)
+  // إبقاء ملف الطالب النشط محدثًا عند تغيّر الهدف من جهة المشرف أو المزامنة
   const syncedUser = useMemo<AuthUser | null>(() => {
-    if (currentUser?.role !== 'student') return currentUser;
-    const updated = students.find((s) => s.id === currentUser.profile.id);
+    if (!currentUser) return null;
+    if (currentUser.role !== 'student') return currentUser;
+    const updated = students.find((student) => student.id === currentUser.profile.id);
     return updated ? { role: 'student', profile: updated } : currentUser;
   }, [currentUser, students]);
+
+  const submitWirdEntry = useCallback(
+    async (studentId: string, date: string, payload: WirdEntryPayload): Promise<boolean> => {
+      if (syncedUser?.role === 'student' && isStudentDateBlocked(date, deadlineSettings)) {
+        return false;
+      }
+      return rawSubmitWirdEntry(studentId, date, payload);
+    },
+    [syncedUser?.role, deadlineSettings, rawSubmitWirdEntry],
+  );
 
   const logout = useCallback(async () => {
     clearWarning();
@@ -66,10 +85,12 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
   }, [clearWarning, signOutSession]);
 
   const getEntryForDate = useCallback(
-    (studentId: string, date: string) =>
-      entries.find(
-        (e) => e.studentId === studentId && e.date === date && getEntryTotalPages(e) > 0,
-      ),
+    (studentId: string, date: string) => {
+      return entries.find(
+        (entry) =>
+          entry.studentId === studentId && entry.date === date && getEntryTotalPages(entry) > 0,
+      );
+    },
     [entries],
   );
 
@@ -77,10 +98,12 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
     (studentId: string, referenceDate: string = getTodayISO()) => {
       const student =
         students.find((s) => s.id === studentId) ??
+        LINKED_STUDENTS[studentId] ??
         (syncedUser?.role === 'student' && syncedUser.profile.id === studentId
           ? syncedUser.profile
           : undefined);
-      return student ? computeStudentStats(student, entries, referenceDate) : undefined;
+      if (!student) return undefined;
+      return computeStudentStats(student, entries, referenceDate);
     },
     [students, entries, syncedUser],
   );
@@ -89,10 +112,15 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
     () => ({
       currentUser: syncedUser,
       authLoading,
-      firestoreBlocked,
+      authNotice,
+      firestoreWarning,
       retryFirestoreSync,
       students,
       entries,
+      deadlineSettings,
+      loadedSinceDate,
+      loadingOlderEntries,
+      loadOlderEntries,
       login,
       logout,
       submitWirdEntry,
@@ -103,10 +131,15 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
     [
       syncedUser,
       authLoading,
-      firestoreBlocked,
+      authNotice,
+      firestoreWarning,
       retryFirestoreSync,
       students,
       entries,
+      deadlineSettings,
+      loadedSinceDate,
+      loadingOlderEntries,
+      loadOlderEntries,
       login,
       logout,
       submitWirdEntry,
@@ -119,9 +152,11 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
   return <WirdContext.Provider value={value}>{children}</WirdContext.Provider>;
 }
 
-/** الطريقة الوحيدة لقراءة السياق من أي مكوّن */
+// الطريقة التي تستخدمها المكوّنات للوصول للسياق: const { currentUser } = useWird();
 export function useWird() {
   const ctx = useContext(WirdContext);
-  if (!ctx) throw new Error('useWird must be used within WirdProvider');
+  if (!ctx) {
+    throw new Error('useWird must be used within WirdProvider');
+  }
   return ctx;
 }

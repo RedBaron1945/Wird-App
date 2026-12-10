@@ -1,12 +1,11 @@
 /**
- * اللوحة الجانبية الداكنة في شاشة الدخول (تظهر على الشاشات الكبيرة فقط): شعار نصي ووصف وآية.
- * عنصر زخرفي بالكامل، بلا أي منطق.
+ * اللوحة الجانبية الداكنة للهوية البصرية في شاشة تسجيل الدخول للشاشات الكبيرة.
  */
 
+// الجزء التعريفي (الشعار والوصف) بجانب نموذج تسجيل الدخول
 export function LoginBrandAside() {
   return (
     <aside className="hidden min-[900px]:flex min-[900px]:w-[48%] relative overflow-hidden bg-[var(--wird-dark)] text-[var(--wird-white)] flex-col justify-between px-[48px] pt-[56px] pb-[26px] text-right animate-wird-panel">
-      {/* خلفية زخرفية: شبكة معيّنات خفيفة */}
       <svg
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 w-full h-full z-0"
@@ -25,7 +24,6 @@ export function LoginBrandAside() {
         <rect width="100%" height="100%" fill="url(#wird-dark-diamond-grid)" />
       </svg>
 
-      {/* دائرتان زخرفيتان (aria-hidden: تتجاهلهما قارئات الشاشة) */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute top-[160px] -translate-y-1/2 -left-[40px] w-[330px] h-[330px] rounded-full border border-white/15 z-[1]"
@@ -36,7 +34,6 @@ export function LoginBrandAside() {
         className="pointer-events-none absolute top-[73%] -right-[155px] w-[310px] h-[310px] rounded-full border-[62px] border-[var(--wird-orange-shape)] z-[1] animate-wird-donut"
       />
 
-      {/* الشعار النصي والعنوان والوصف */}
       <div className="relative z-10 flex flex-col items-start">
         <div className="flex items-center gap-3 mb-4">
           <span
@@ -59,7 +56,6 @@ export function LoginBrandAside() {
       </div>
 
       <div className="relative z-10 flex flex-col items-end text-left">
-        {/* الآية وحقوق النشر أسفل اللوحة */}
         <p
           lang="ar"
           className="font-mushaf text-[22px] leading-relaxed text-white/70 mb-4 select-none"

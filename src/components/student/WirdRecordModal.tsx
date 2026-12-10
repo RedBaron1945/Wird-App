@@ -1,30 +1,30 @@
 /**
- * نافذة تسجيل الورد — أهم شاشة للطالب.
- *
- * لها وضعان:
- *  1) شاشة الخانات: اختيار اليوم (WirdDateStrip) + الخانات الأربع (WirdCategoryGrid) + زر الإرسال.
- *  2) شاشة المصحف: عند الضغط على خانة يظهر MushafRangePicker لتحديد آية البداية والنهاية.
- *
- * التعديلات تُحفظ في «مسودة» (draft) داخل النافذة، ولا تُرسل إلا عند الضغط على «إرسال».
- * إرسال كل الخانات فارغة لليوم المسجَّل سابقًا = حذف تسجيل ذلك اليوم.
+ * نافذة تسجيل وتعديل وحذف الورد اليومي للطالب (Bottom Sheet، RTL) مع:
+ * - شريط أيام التسجيل فقط (الأحد–الأربعاء) والتنقل المتسلسل للأيام الفائتة
+ * - بطاقات أنواع مختصرة بعرض الهدف وحالة الإنجاز
+ * - نافذة «تسجيل الحفظ من المصحف» برأس سطر واحد وتذييل ثابت وتمرير محصور داخل المصحف فقط
+ * - تنبيه الإغلاق العاجل (< 3 ساعات)، وتثبيت الرأس والتذييل، وإيقاف تمرير الصفحة الخلفية.
  */
-import { useEffect, useState } from 'react';
-import { Send, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Clock, Lock, Trash2, X } from 'lucide-react';
 import {
   DailyWirdEntry,
+  StudentTarget,
+  VerseSelection,
   WIRD_CATEGORIES,
   WirdCategoryItem,
   WirdCategoryKey,
-  WirdEntryPayload,
+  WirdVerseRange,
 } from '../../types';
-import { MushafRangeCalculation } from '../../services/quranApi';
 import {
   formatArabicDateFull,
   formatPages,
+  formatSingleVerseRange,
+  getArabicDayName,
   getLastNDates,
   getTodayISO,
 } from '../../utils/wirdFormat';
-import { getEntryTotalPages } from '../../utils/wirdStats';
+import { StudentDateLockReason } from '../../utils/wirdDeadline';
 import { MushafRangePicker } from './MushafRangePicker';
 import { WirdCategoryGrid } from './WirdCategoryGrid';
 import { WirdDateStrip } from './WirdDateStrip';
@@ -33,216 +33,455 @@ interface WirdRecordModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialDate: string;
+  initialCategory?: WirdCategoryKey | null;
+  studentTarget?: StudentTarget;
+  lastRecordedByCategory?: Partial<Record<WirdCategoryKey, VerseSelection>>;
+  missedQueue?: string[];
+  urgentDeadlineText?: string | null;
   existingEntryForDate: (date: string) => DailyWirdEntry | undefined;
-  onSubmit: (date: string, payload: WirdEntryPayload) => void;
+  isDateLocked?: (date: string) => boolean;
+  getDateLockReason?: (date: string) => StudentDateLockReason;
+  deadlineNotice?: string | null;
+  onSubmit: (
+    date: string,
+    payload: {
+      hifz: WirdCategoryItem;
+      dabt: WirdCategoryItem;
+      majorReview: WirdCategoryItem;
+      minorReview: WirdCategoryItem;
+    },
+  ) => void;
 }
 
-const EMPTY_ITEM: WirdCategoryItem = { completed: false, pages: 0, note: '' };
+// المسودة: حالة كل نوع ورد قبل الحفظ
+type DraftState = Record<WirdCategoryKey, WirdCategoryItem>;
 
-const EMPTY_DRAFT: WirdEntryPayload = {
-  hifz: EMPTY_ITEM,
-  dabt: EMPTY_ITEM,
-  majorReview: EMPTY_ITEM,
-  minorReview: EMPTY_ITEM,
+const EMPTY_DRAFT: DraftState = {
+  hifz: { completed: false, pages: 0, note: '' },
+  dabt: { completed: false, pages: 0, note: '' },
+  majorReview: { completed: false, pages: 0, note: '' },
+  minorReview: { completed: false, pages: 0, note: '' },
 };
 
-/** مسودة من تسجيل محفوظ سابقًا (أو مسودة فارغة) */
-function draftFromEntry(entry?: DailyWirdEntry): WirdEntryPayload {
-  if (!entry) return EMPTY_DRAFT;
-  const { hifz, dabt, majorReview, minorReview } = entry;
-  return { hifz, dabt, majorReview, minorReview };
+// العنوان الذي يظهر أعلى المصحف حسب النوع المختار
+const MUSHAF_HEADER_LABELS: Record<WirdCategoryKey, string> = {
+  hifz: 'تسجيل الحفظ',
+  dabt: 'تسجيل الضبط',
+  majorReview: 'تسجيل الكبرى',
+  minorReview: 'تسجيل الصغرى',
+};
+
+// هدف الطالب لهذا النوع من الورد
+function getGoalForCategory(key: WirdCategoryKey, target?: StudentTarget): number {
+  if (!target) return 0;
+  if (key === 'hifz') return Math.max(0, target.totalHifzPages ?? 0);
+  if (key === 'dabt') return Math.max(0, target.dabtPages ?? 0);
+  if (key === 'majorReview') return Math.max(0, target.majorReviewPages ?? 0);
+  return Math.max(0, target.minorReviewPages ?? 0);
 }
 
+// نافذة تسجيل ورد يوم معيّن: اختيار المقدار من المصحف لكل نوع ثم الحفظ
 export function WirdRecordModal({
   isOpen,
   onClose,
   initialDate,
+  initialCategory = null,
+  studentTarget,
+  lastRecordedByCategory,
+  missedQueue,
+  urgentDeadlineText,
   existingEntryForDate,
+  isDateLocked,
+  getDateLockReason,
+  deadlineNotice,
   onSubmit,
 }: WirdRecordModalProps) {
   const [selectedDate, setSelectedDate] = useState(initialDate || getTodayISO());
-  const [draft, setDraft] = useState<WirdEntryPayload>(EMPTY_DRAFT);
-  // الخانة المفتوحة حاليًا في شاشة المصحف (null = شاشة الخانات)
+  const [draft, setDraft] = useState<DraftState>(EMPTY_DRAFT);
   const [activeCategory, setActiveCategory] = useState<WirdCategoryKey | null>(null);
+  const [activeQueue, setActiveQueue] = useState<string[]>([]);
+  const [savedBannerMsg, setSavedBannerMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // عند فتح النافذة نبدأ من التاريخ المطلوب
-  useEffect(() => {
-    if (isOpen && initialDate) setSelectedDate(initialDate);
-  }, [isOpen, initialDate]);
+  const recentDates = [...getLastNDates(7, getTodayISO())].reverse();
 
-  // عند فتح النافذة أو تغيير اليوم: نحمّل تسجيل ذلك اليوم في المسودة.
-  // (لا نعيد التحميل عند كل تحديث للبيانات كي لا تضيع تعديلات المستخدم أثناء الكتابة)
+  const existingEntryForDateRef = useRef(existingEntryForDate);
+  const getDateLockReasonRef = useRef(getDateLockReason);
+  const isDateLockedRef = useRef(isDateLocked);
+  const missedQueueRef = useRef(missedQueue);
+
+  existingEntryForDateRef.current = existingEntryForDate;
+  getDateLockReasonRef.current = getDateLockReason;
+  isDateLockedRef.current = isDateLocked;
+  missedQueueRef.current = missedQueue;
+
+  // إيقاف تمرير الصفحة خلف النافذة طالما هي مفتوحة
   useEffect(() => {
     if (!isOpen) return;
-    setDraft(draftFromEntry(existingEntryForDate(selectedDate)));
-    setActiveCategory(null);
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'contain';
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overscrollBehavior = prevBodyOverscroll;
+    };
+  }, [isOpen]);
+
+  const hydrateDraftForDate = (dateStr: string) => {
+    const existing = existingEntryForDateRef.current(dateStr);
+    if (existing) {
+      setDraft({
+        hifz: { ...existing.hifz, note: existing.hifz.note ?? '' },
+        dabt: { ...existing.dabt, note: existing.dabt.note ?? '' },
+        majorReview: {
+          ...existing.majorReview,
+          note: existing.majorReview.note ?? '',
+        },
+        minorReview: {
+          ...existing.minorReview,
+          note: existing.minorReview.note ?? '',
+        },
+      });
+    } else {
+      setDraft(EMPTY_DRAFT);
+    }
     setErrorMsg(null);
-  }, [isOpen, selectedDate]);
+  };
+
+  // تهيئة النافذة مرة واحدة عند الفتح فقط حتى لا يتسبب تحديث العدّاد التنازلي أو المزامنة في إغلاق المصحف أو مسح المسودة
+  // تجهيز النافذة عند الفتح، وتصفير حالتها عند الإغلاق
+  useEffect(() => {
+    if (!isOpen) {
+      setActiveCategory(null);
+      setActiveQueue([]);
+      setSavedBannerMsg(null);
+      return;
+    }
+
+    const initialQueue =
+      missedQueueRef.current && missedQueueRef.current.length > 0
+        ? [...missedQueueRef.current]
+        : [];
+    setActiveQueue(initialQueue);
+    setSavedBannerMsg(null);
+
+    const targetDate = initialDate || initialQueue[0] || getTodayISO();
+    setSelectedDate(targetDate);
+    hydrateDraftForDate(targetDate);
+
+    const lockFn = getDateLockReasonRef.current;
+    const lockedFn = isDateLockedRef.current;
+    const lockReason = lockFn
+      ? lockFn(targetDate)
+      : lockedFn && lockedFn(targetDate)
+        ? 'deadline'
+        : null;
+
+    if (initialCategory && lockReason === null) {
+      setActiveCategory(initialCategory);
+    } else {
+      setActiveCategory(null);
+    }
+  }, [isOpen, initialDate, initialCategory]);
+
+  // تغيير اليوم المراد تسجيله
+  const handleSelectDate = (dateStr: string) => {
+    setSelectedDate(dateStr);
+    hydrateDraftForDate(dateStr);
+    setSavedBannerMsg(null);
+  };
 
   if (!isOpen) return null;
 
-  const existingEntry = existingEntryForDate(selectedDate);
-  const completedCount = WIRD_CATEGORIES.filter((c) => draft[c.key].completed).length;
-  const totalSelectedPages = getEntryTotalPages(draft);
-  const isDeleteMode = completedCount === 0 && Boolean(existingEntry); // كل الخانات أُلغيت ليوم مسجّل
-  const activeCategoryMeta = WIRD_CATEGORIES.find((c) => c.key === activeCategory);
+  // بعد اختيار المقدار من المصحف: نحسب الصفحات ونحفظها في المسودة
+  const handleConfirmMushafRanges = (ranges: WirdVerseRange[]) => {
+    if (!activeCategory || ranges.length === 0) return;
 
-  const setCategory = (key: WirdCategoryKey, item: WirdCategoryItem) =>
-    setDraft((prev) => ({ ...prev, [key]: item }));
+    const totalPages = Math.round(ranges.reduce((sum, r) => sum + r.pages, 0) * 100) / 100;
+    const totalLines = ranges.reduce((sum, r) => sum + (r.linesCount ?? 0), 0);
+    const combinedSummary = ranges
+      .map((r) => formatSingleVerseRange(r.startVerse, r.endVerse))
+      .join(' + ');
 
-  /** اعتماد النطاق المختار من المصحف للخانة المفتوحة */
-  const handleConfirmMushafRange = (result: MushafRangeCalculation) => {
-    if (!activeCategory) return;
-    setCategory(activeCategory, {
-      completed: true,
-      pages: result.pages,
-      linesCount: result.linesCount,
-      startVerse: result.from,
-      endVerse: result.to,
-      note: result.formattedSummary,
-    });
+    setDraft((prev) => ({
+      ...prev,
+      [activeCategory]: {
+        completed: true,
+        pages: totalPages,
+        linesCount: totalLines > 0 ? totalLines : undefined,
+        startVerse: ranges[0].startVerse,
+        endVerse: ranges[0].endVerse,
+        ranges,
+        note: combinedSummary,
+      },
+    }));
     setActiveCategory(null);
     setErrorMsg(null);
   };
 
+  // مسح نوع ورد واحد من المسودة
   const handleClearCategory = (key: WirdCategoryKey) => {
-    setCategory(key, EMPTY_ITEM);
+    setDraft((prev) => ({
+      ...prev,
+      [key]: { completed: false, pages: 0, note: '' },
+    }));
     if (activeCategory === key) setActiveCategory(null);
   };
 
+  const completedCount = WIRD_CATEGORIES.filter((c) => draft[c.key].completed).length;
+
+  const totalSelectedPages =
+    Math.round(
+      WIRD_CATEGORIES.reduce(
+        (sum, c) => sum + (draft[c.key].completed ? draft[c.key].pages : 0),
+        0,
+      ) * 100,
+    ) / 100;
+
+  const existingForSelectedDate = existingEntryForDate(selectedDate);
+  const selectedLockReason = getDateLockReason
+    ? getDateLockReason(selectedDate)
+    : isDateLocked && isDateLocked(selectedDate)
+      ? 'deadline'
+      : null;
+  const isSelectedDateLocked = selectedLockReason !== null;
+
+  const queueIndex = activeQueue.indexOf(selectedDate);
+  const nextQueueDate =
+    queueIndex >= 0 && queueIndex + 1 < activeQueue.length
+      ? activeQueue[queueIndex + 1]
+      : undefined;
+
+  const queuePosition =
+    activeQueue.length > 1 && queueIndex >= 0
+      ? {
+          current: queueIndex + 1,
+          total: activeQueue.length,
+          nextDate: nextQueueDate,
+          onGoNext: nextQueueDate ? () => handleSelectDate(nextQueueDate) : undefined,
+        }
+      : null;
+
+  // حفظ المسودة كاملة في قاعدة البيانات
   const handleFinalSubmit = () => {
-    if (completedCount === 0 && !existingEntry) {
-      setErrorMsg('يرجى تسجيل خانة واحدة على الأقل قبل إرسال الورد.');
+    if (isSelectedDateLocked) {
+      setErrorMsg(
+        selectedLockReason === 'non-wird-day'
+          ? 'التسجيل متاح حصريًا من الأحد إلى الأربعاء فقط.'
+          : 'انتهت مهلة التسجيل لهذا اليوم ولا يمكن التعديل عليه.',
+      );
       return;
     }
+    if (completedCount === 0 && !existingForSelectedDate) {
+      return;
+    }
+
+    const savedDayName = getArabicDayName(selectedDate);
     onSubmit(selectedDate, draft);
+
+    // عند التسجيل من سلسلة الأيام الفائتة: ننتقل تلقائيًا لليوم التالي بعد الحفظ
+    if (completedCount > 0 && nextQueueDate) {
+      setSelectedDate(nextQueueDate);
+      hydrateDraftForDate(nextQueueDate);
+      setSavedBannerMsg(`تم تسجيل ورد ${savedDayName} ✓`);
+      return;
+    }
+
     onClose();
   };
 
+  // حذف ورد هذا اليوم بالكامل
   const handleDeleteEntireDay = () => {
+    if (isSelectedDateLocked) return;
     onSubmit(selectedDate, EMPTY_DRAFT);
     onClose();
   };
 
+  const isSubmitDisabled =
+    isSelectedDateLocked || (completedCount === 0 && !existingForSelectedDate);
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0D1117]/55 backdrop-blur-xs"
+      className={`fixed inset-0 z-50 flex justify-center bg-[#0D1117]/55 backdrop-blur-xs overscroll-contain ${
+        activeCategory ? 'items-stretch sm:items-center' : 'items-end sm:items-center'
+      }`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="wird-modal-title"
     >
       <div
-        className={`w-full bg-white rounded-t-3xl sm:rounded-3xl max-h-[94vh] flex flex-col overflow-hidden border border-neutral-200 transition-all ${
-          activeCategory ? 'sm:max-w-3xl' : 'sm:max-w-xl'
+        className={`w-full bg-white flex flex-col overflow-hidden transition-all ${
+          activeCategory
+            ? 'h-[100dvh] max-h-[100dvh] rounded-none sm:rounded-3xl sm:h-[94dvh] sm:max-h-[94dvh] sm:max-w-2xl sm:border sm:border-neutral-200'
+            : 'rounded-t-3xl sm:rounded-3xl max-h-[92dvh] sm:max-w-xl border border-neutral-200'
         }`}
       >
-        {/* مقبض السحب (للهاتف فقط) */}
-        <div className="sm:hidden flex justify-center pt-3 pb-1">
-          <div className="w-10 h-1.5 rounded-full bg-neutral-300" />
-        </div>
+        {activeCategory ? (
+          <MushafRangePicker
+            key={`${selectedDate}-${activeCategory}`}
+            categoryKey={activeCategory}
+            headerTitle={MUSHAF_HEADER_LABELS[activeCategory]}
+            goalPages={getGoalForCategory(activeCategory, studentTarget)}
+            isOptionalCategory={activeCategory === 'dabt'}
+            initialStartVerse={draft[activeCategory].startVerse}
+            initialEndVerse={draft[activeCategory].endVerse}
+            initialRanges={draft[activeCategory].ranges}
+            lastRecordedVerse={lastRecordedByCategory?.[activeCategory]}
+            onConfirm={handleConfirmMushafRanges}
+            onBack={() => setActiveCategory(null)}
+            onClose={onClose}
+          />
+        ) : (
+          <>
+            <div className="sm:hidden flex justify-center pt-2 pb-0.5 shrink-0">
+              <div className="w-10 h-1.5 rounded-full bg-neutral-300" />
+            </div>
 
-        {/* الترويسة */}
-        <div className="px-5 sm:px-6 pt-3 sm:pt-5 pb-4 border-b border-neutral-200 flex items-center justify-between gap-4">
-          <div>
-            <h2
-              id="wird-modal-title"
-              className="font-display text-lg sm:text-xl font-bold text-[#0D1117]"
-            >
-              {activeCategoryMeta ? `${activeCategoryMeta.label} من المصحف` : 'تسجيل الورد'}
-            </h2>
-            <p className="text-xs text-neutral-500 mt-0.5">
-              {activeCategoryMeta
-                ? `ورد ${formatArabicDateFull(selectedDate)} · حدد آية البداية والنهاية لاحتساب الصفحات تلقائيًا`
-                : 'اختر الخانات المنجزة لليوم المحدد ثم اضغط إرسال'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="إغلاق نافذة تسجيل الورد"
-            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-neutral-500 hover:bg-neutral-100 hover:text-[#0D1117] transition-colors cursor-pointer"
-          >
-            <X size={20} />
-          </button>
-        </div>
+            <div className="px-5 sm:px-6 pt-2.5 sm:pt-5 pb-3.5 border-b border-neutral-200 flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <h2
+                  id="wird-modal-title"
+                  className="font-display text-lg sm:text-xl font-bold text-[#0D1117]"
+                >
+                  تسجيل الورد
+                </h2>
+                <p className="text-xs text-[#4b5563] mt-0.5">
+                  اختر ما أنجزته ثم حدّد الآيات من المصحف
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="إغلاق نافذة تسجيل الورد"
+                className="w-[44px] h-[44px] min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-neutral-600 hover:bg-neutral-100 hover:text-[#0D1117] transition-colors cursor-pointer shrink-0"
+              >
+                <X size={20} />
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto wird-scroll-clean px-4 sm:px-6 py-4 space-y-4">
+              {urgentDeadlineText && (
+                <div className="px-3.5 py-2 rounded-xl bg-[#fef2f2] border border-[#fecaca] text-[#991b1b] text-xs font-semibold flex items-center gap-2">
+                  <Clock size={14} className="text-[#dc2626] shrink-0" aria-hidden="true" />
+                  <span className="tabular-nums">يُغلق تسجيل الأسبوع بعد {urgentDeadlineText}</span>
+                </div>
+              )}
 
-        {/* المحتوى: إما شاشة المصحف أو شاشة الخانات */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 space-y-5">
-          {activeCategoryMeta ? (
-            <MushafRangePicker
-              categoryLabel={activeCategoryMeta.label}
-              initialStartVerse={draft[activeCategoryMeta.key].startVerse}
-              initialEndVerse={draft[activeCategoryMeta.key].endVerse}
-              hasExistingValue={draft[activeCategoryMeta.key].completed}
-              onConfirm={handleConfirmMushafRange}
-              onClear={() => handleClearCategory(activeCategoryMeta.key)}
-              onBack={() => setActiveCategory(null)}
-            />
-          ) : (
-            <>
+              {savedBannerMsg && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center gap-2">
+                  <CheckCircle2
+                    size={15}
+                    className="text-emerald-700 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{savedBannerMsg}</span>
+                </div>
+              )}
+
               <WirdDateStrip
-                recentDates={getLastNDates(7).reverse()}
+                recentDates={recentDates}
                 selectedDate={selectedDate}
                 existingEntryForDate={existingEntryForDate}
-                onSelectDate={setSelectedDate}
+                isDateLocked={isDateLocked}
+                getDateLockReason={getDateLockReason}
+                onSelectDate={handleSelectDate}
+                queuePosition={queuePosition}
               />
-              <WirdCategoryGrid
-                draft={draft}
-                completedCount={completedCount}
-                onSelectCategory={(key) => {
-                  setActiveCategory(key);
-                  setErrorMsg(null);
-                }}
-                onClearCategory={handleClearCategory}
-              />
+
+              {isSelectedDateLocked ? (
+                <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs sm:text-sm space-y-1.5">
+                  <div className="flex items-center gap-2 font-bold">
+                    <Lock size={16} className="text-amber-700 shrink-0" />
+                    <span>
+                      {selectedLockReason === 'non-wird-day'
+                        ? 'التسجيل متاح من الأحد إلى الأربعاء فقط'
+                        : 'التسجيل مُغلق لهذا اليوم'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-amber-900 leading-relaxed">
+                    {selectedLockReason === 'non-wird-day'
+                      ? 'أيام الخميس والجمعة والسبت أيام راحة. اختر يومًا من الأحد إلى الأربعاء من الشريط أعلاه.'
+                      : deadlineNotice ||
+                        'انتهت مهلة تسجيل الورد الأسبوعية لهذا اليوم والأيام السابقة.'}
+                  </p>
+                </div>
+              ) : (
+                <WirdCategoryGrid
+                  draft={draft}
+                  studentTarget={studentTarget}
+                  onSelectCategory={(key) => {
+                    setActiveCategory(key);
+                    setErrorMsg(null);
+                  }}
+                  onClearCategory={handleClearCategory}
+                />
+              )}
+
               {errorMsg && (
                 <p className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-xl px-3.5 py-2.5">
                   {errorMsg}
                 </p>
               )}
-            </>
-          )}
-        </div>
-
-        {/* التذييل: الملخص وزر الإرسال (يظهر في شاشة الخانات فقط) */}
-        {!activeCategory && (
-          <div className="px-5 sm:px-6 py-4 pb-safe border-t border-neutral-200 bg-white space-y-3">
-            <div className="flex items-center justify-between text-xs text-neutral-600">
-              <span>ملخص ورد {formatArabicDateFull(selectedDate)}</span>
-              <span className="font-semibold text-[#0D1117] tabular-nums">
-                {completedCount} خانات · {formatPages(totalSelectedPages)} صفحة
-              </span>
             </div>
-            <div className="flex items-center gap-2">
+
+            {/* تذييل ثابت بسطر واحد وزر واحد */}
+            <div className="px-5 sm:px-6 py-3.5 pb-safe border-t border-neutral-200 bg-white space-y-2.5 shrink-0">
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#374151] tabular-nums">
+                <span>
+                  {formatPages(totalSelectedPages)} صفحة · {formatArabicDateFull(selectedDate)}
+                </span>
+
+                {!isSelectedDateLocked && existingForSelectedDate && completedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleDeleteEntireDay}
+                    className="text-xs font-semibold text-red-600 hover:text-red-700 hover:underline inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <Trash2 size={13} aria-hidden="true" />
+                    <span>حذف اليوم</span>
+                  </button>
+                )}
+              </div>
+
               <button
                 type="button"
+                disabled={isSubmitDisabled}
                 onClick={handleFinalSubmit}
-                className={`flex-1 min-h-[50px] px-5 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                  completedCount > 0
-                    ? 'bg-[#E65300] hover:bg-[#CC4900] active:scale-[0.99] text-white'
-                    : isDeleteMode
-                      ? 'bg-red-600 hover:bg-red-700 active:scale-[0.99] text-white'
-                      : 'bg-neutral-200 text-neutral-500'
+                className={`w-full min-h-[48px] px-5 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 transition-all tabular-nums ${
+                  isSelectedDateLocked
+                    ? 'bg-neutral-200 text-neutral-500 cursor-not-allowed'
+                    : completedCount > 0
+                      ? 'bg-[#E65300] hover:bg-[#CC4900] active:scale-[0.99] text-white cursor-pointer'
+                      : existingForSelectedDate
+                        ? 'bg-red-600 hover:bg-red-700 active:scale-[0.99] text-white cursor-pointer'
+                        : 'bg-neutral-200 text-neutral-500 cursor-not-allowed'
                 }`}
               >
-                {isDeleteMode ? <Trash2 size={17} /> : <Send size={17} />}
-                <span>{isDeleteMode ? 'تأكيد إلغاء وحذف تسجيل اليوم' : 'إرسال وتسجيل الورد'}</span>
+                {isSelectedDateLocked ? (
+                  <>
+                    <Lock size={15} aria-hidden="true" />
+                    <span>
+                      {selectedLockReason === 'non-wird-day'
+                        ? 'التسجيل من الأحد للأربعاء فقط'
+                        : 'التسجيل مُغلق لهذا اليوم'}
+                    </span>
+                  </>
+                ) : completedCount === 0 && existingForSelectedDate ? (
+                  <>
+                    <Trash2 size={16} aria-hidden="true" />
+                    <span>تأكيد حذف تسجيل اليوم</span>
+                  </>
+                ) : completedCount === 0 ? (
+                  <span>اختر ما أنجزته</span>
+                ) : (
+                  <span>حفظ ({formatPages(totalSelectedPages)} صفحة)</span>
+                )}
               </button>
-
-              {existingEntry && completedCount > 0 && (
-                <button
-                  type="button"
-                  onClick={handleDeleteEntireDay}
-                  title="حذف تسجيل هذا اليوم بالكامل"
-                  className="min-h-[50px] px-3.5 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-100 text-red-700 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
-                >
-                  <Trash2 size={16} />
-                  <span>حذف اليوم</span>
-                </button>
-              )}
             </div>
-          </div>
+          </>
         )}
       </div>
     </div>

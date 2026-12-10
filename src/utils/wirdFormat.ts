@@ -1,13 +1,14 @@
 /**
- * دوال نقية (Pure functions) للتنسيق: التواريخ بالعربية، الأرقام، ونطاقات السور والآيات.
- *
- * التواريخ في التطبيق كلها نصوص بصيغة "YYYY-MM-DD" (ISO) بالتوقيت المحلي،
+ * دوال نقية (Pure functions) للتنسيق: التواريخ بالعربية، وصيغ الأعداد العربية، ونطاقات السور والآيات.
+ * || التواريخ في التطبيق كلها نصوص بصيغة "YYYY-MM-DD" بالتوقيت المحلي،
  * لأنها سهلة المقارنة كنصوص ('2026-01-02' < '2026-01-10') وسهلة الحفظ.
  */
-import { VerseSelection, WirdCategoryItem } from '../types';
+import { WirdCategoryItem } from '../types';
 
 const ARABIC_DAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
-export const ARABIC_DAYS_SHORT = ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
+
+const ARABIC_DAYS_SHORT = ['أحد', 'إثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
+
 const ARABIC_MONTHS = [
   'يناير',
   'فبراير',
@@ -23,10 +24,11 @@ const ARABIC_MONTHS = [
   'ديسمبر',
 ];
 
-// ─────────────────────────── نطاقات الآيات ───────────────────────────
-
-/** نص نطاق آيات مقروء، مثل: «سورة البقرة (آية 1 – 5)» */
-export function formatVerseRange(start: VerseSelection, end: VerseSelection): string {
+/** نص نطاق آيات مقروء، مثل: «سورة البقرة (آية 1 – 5)» أو «من البقرة (250) إلى آل عمران (5)» */
+export function formatSingleVerseRange(
+  start: NonNullable<WirdCategoryItem['startVerse']>,
+  end: NonNullable<WirdCategoryItem['endVerse']>,
+): string {
   if (start.verseId === end.verseId) {
     return `سورة ${start.chapterNameArabic} (آية ${start.verseNumber})`;
   }
@@ -36,29 +38,57 @@ export function formatVerseRange(start: VerseSelection, end: VerseSelection): st
   return `من ${start.chapterNameArabic} (${start.verseNumber}) إلى ${end.chapterNameArabic} (${end.verseNumber})`;
 }
 
-/** نص خانة ورد: نطاق الآيات إن وُجد، وإلا الملاحظة النصية، وإلا null */
-export function formatWirdCategoryRange(item?: WirdCategoryItem): string | null {
-  if (!item || !item.completed) return null;
-  if (item.startVerse && item.endVerse) {
-    return formatVerseRange(item.startVerse, item.endVerse);
+// صياغة عربية طبيعية لعدد الصفحات في جملة الهدف اليومي (مثل: صفحة واحدة، صفحتين، 5 صفحات، 60 صفحة)
+export function formatArabicPagesPhrase(pages: number): string {
+  const rounded = Math.round(pages * 100) / 100;
+  if (rounded === 1) return 'صفحة واحدة';
+  if (rounded === 2) return 'صفحتين';
+  if (Number.isInteger(rounded) && rounded >= 3 && rounded <= 10) {
+    return `${rounded} صفحات`;
   }
-  return item.note?.trim() || null;
+  return `${rounded} صفحة`;
 }
 
-// ─────────────────────────── التواريخ ───────────────────────────
+// صياغة عربية سليمة لعدد الأيام (يوم واحد، يومان/يومين، 3 أيام، 11 يومًا)
+export function formatArabicDays(count: number, caseForm: 'nom' | 'gen' = 'nom'): string {
+  const n = Math.max(0, Math.floor(count));
+  if (n === 0) return '0 أيام';
+  if (n === 1) return 'يوم واحد';
+  if (n === 2) return caseForm === 'gen' ? 'يومين' : 'يومان';
+  if (n <= 10) return `${n} أيام`;
+  return `${n} يومًا`;
+}
 
-/** Date → "YYYY-MM-DD" بالتوقيت المحلي (وليس UTC كما تفعل toISOString) */
+// صياغة عربية سليمة لعدد الأيام غير المسجّلة (مثل: يوم واحد لم يُسجَّل، 5 أيام لم تُسجَّل)
+export function formatUnloggedDaysArabic(count: number): string {
+  const n = Math.max(0, Math.floor(count));
+  if (n === 1) return 'يوم واحد لم يُسجَّل';
+  if (n === 2) return 'يومان لم يُسجَّلا';
+  if (n >= 3 && n <= 10) return `${n} أيام لم تُسجَّل`;
+  return `${n} يومًا لم تُسجَّل`;
+}
+
+// يعرض نطاق السورة والآيات (أو النطاقات المتعددة) أولًا إن وجد، وإلا يعرض الملاحظة النصية إن وُجدت
+export function formatWirdCategoryRange(item?: WirdCategoryItem): string | null {
+  if (!item || !item.completed) return null;
+  if (item.ranges && item.ranges.length > 0) {
+    return item.ranges.map((r) => formatSingleVerseRange(r.startVerse, r.endVerse)).join(' + ');
+  }
+  if (item.startVerse && item.endVerse) {
+    return formatSingleVerseRange(item.startVerse, item.endVerse);
+  }
+  if (item.note && item.note.trim()) {
+    return item.note.trim();
+  }
+  return null;
+}
+
+/** Date ← "YYYY-MM-DD" بالتوقيت المحلي (وليس UTC كما تفعل toISOString) */
 export function formatDateISO(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
-}
-
-/** "YYYY-MM-DD" → Date بالتوقيت المحلي */
-export function parseISODate(dateStr: string): Date {
-  const [year, month, day] = dateStr.split('-').map(Number);
-  return new Date(year, (month || 1) - 1, day || 1);
 }
 
 export function getTodayISO(): string {
@@ -72,7 +102,52 @@ export function getRelativeDateISO(daysAgo: number): string {
   return formatDateISO(date);
 }
 
-/** آخر N أيام تنتهي بـ endDateISO، مرتبة من الأحدث إلى الأقدم */
+/** "YYYY-MM-DD" ← Date بالتوقيت المحلي */
+export function parseISODate(dateStr: string): Date {
+  const [year, month, day] = dateStr.split('-').map(Number);
+  return new Date(year, (month || 1) - 1, day || 1);
+}
+
+/** مثال: «الأحد، 5 ديسمبر» */
+export function formatArabicDateFull(dateStr: string): string {
+  const date = parseISODate(dateStr);
+  const dayName = ARABIC_DAYS[date.getDay()];
+  const dayNum = date.getDate();
+  const monthName = ARABIC_MONTHS[date.getMonth()];
+  return `${dayName}، ${dayNum} ${monthName}`;
+}
+
+/** مثال: «5 ديسمبر» */
+export function formatArabicDateShort(dateStr: string): string {
+  const date = parseISODate(dateStr);
+  return `${date.getDate()} ${ARABIC_MONTHS[date.getMonth()]}`;
+}
+
+export function formatArabicMonthYear(year: number, monthIndex: number): string {
+  return `${ARABIC_MONTHS[monthIndex] ?? ''} ${year}`;
+}
+
+export function getArabicDayName(dateStr: string): string {
+  const date = parseISODate(dateStr);
+  return ARABIC_DAYS[date.getDay()] ?? '';
+}
+
+export function getArabicDayShort(dateStr: string): string {
+  const date = parseISODate(dateStr);
+  return ARABIC_DAYS_SHORT[date.getDay()];
+}
+
+export function getDayNumber(dateStr: string): number {
+  return parseISODate(dateStr).getDate();
+}
+
+// تقريب الصفحات لأقرب منزلتين عشريتين لدعم أرباع الصفحات (0.25، 0.5، 0.75) بدون أصفار زائدة
+export function formatPages(num: number): string {
+  const rounded = Math.round(num * 100) / 100;
+  return String(rounded);
+}
+
+/** آخر N أيام تنتهي بـ endDateISO (أو اليوم)، مرتبة من الأحدث إلى الأقدم */
 export function getLastNDates(count: number, endDateISO?: string): string[] {
   const end = endDateISO ? parseISODate(endDateISO) : new Date();
   const list: string[] = [];
@@ -84,35 +159,47 @@ export function getLastNDates(count: number, endDateISO?: string): string[] {
   return list;
 }
 
-/** مثال: «الأحد، 5 ديسمبر» */
-export function formatArabicDateFull(dateStr: string): string {
-  const date = parseISODate(dateStr);
-  return `${ARABIC_DAYS[date.getDay()]}، ${date.getDate()} ${ARABIC_MONTHS[date.getMonth()]}`;
+// ينسّق الطابع الزمني ISO لعرض التاريخ والوقت بالعربية (مثل: 7 ديسمبر 2026 · 10:15 م)
+export function formatArabicDateTime(iso?: string): string {
+  if (!iso) return 'لم يسجّل الدخول بعد';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'غير معروف';
+  const day = date.getDate();
+  const month = ARABIC_MONTHS[date.getMonth()] ?? '';
+  const year = date.getFullYear();
+  const rawHours = date.getHours();
+  const period = rawHours >= 12 ? 'م' : 'ص';
+  const hours12 = rawHours % 12 === 0 ? 12 : rawHours % 12;
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${day} ${month} ${year} · ${hours12}:${minutes} ${period}`;
 }
 
-/** مثال: «5 ديسمبر» */
-export function formatArabicDateShort(dateStr: string): string {
-  const date = parseISODate(dateStr);
-  return `${date.getDate()} ${ARABIC_MONTHS[date.getMonth()]}`;
+/** «يوم/يومان/أيام»، «ساعة/ساعتان/ساعات»... حسب العدد */
+function formatArabicCountdownUnit(value: number, unit: 'day' | 'hour' | 'minute'): string {
+  if (unit === 'day') {
+    if (value === 1) return '1 يوم';
+    if (value === 2) return 'يومين';
+    if (value <= 10) return `${value} أيام`;
+    return `${value} يوم`;
+  }
+  if (unit === 'hour') {
+    if (value === 1) return '1 ساعة';
+    if (value === 2) return 'ساعتين';
+    if (value <= 10) return `${value} ساعات`;
+    return `${value} ساعة`;
+  }
+  if (value === 1) return '1 دقيقة';
+  if (value === 2) return 'دقيقتين';
+  if (value <= 10) return `${value} دقائق`;
+  return `${value} دقيقة`;
 }
 
-/** مثال: «ديسمبر 2026» */
-export function formatArabicMonthYear(year: number, monthIndex: number): string {
-  return `${ARABIC_MONTHS[monthIndex] ?? ''} ${year}`;
-}
-
-/** مثال: «أحد» */
-export function getArabicDayShort(dateStr: string): string {
-  return ARABIC_DAYS_SHORT[parseISODate(dateStr).getDay()];
-}
-
-export function getDayNumber(dateStr: string): number {
-  return parseISODate(dateStr).getDate();
-}
-
-// ─────────────────────────── الأرقام ───────────────────────────
-
-/** تقريب الصفحات لمنزلتين عشريتين (مثل 1.33) لتفادي أرقام طويلة في الواجهة */
-export function formatPages(num: number): string {
-  return String(Math.round(num * 100) / 100);
+/** نص العدّ التنازلي، مثل: «يومان و3 ساعات و5 دقائق» */
+export function formatCountdownArabic(days: number, hours: number, minutes: number): string {
+  const parts: string[] = [];
+  if (days > 0) parts.push(formatArabicCountdownUnit(days, 'day'));
+  if (hours > 0) parts.push(formatArabicCountdownUnit(hours, 'hour'));
+  if (minutes > 0) parts.push(formatArabicCountdownUnit(minutes, 'minute'));
+  if (parts.length === 0) return 'أقل من دقيقة';
+  return parts.join(' و');
 }

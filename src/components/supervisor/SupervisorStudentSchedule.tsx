@@ -1,10 +1,8 @@
 /**
- * تفاصيل الطالب المختار في تبويب «الاستعلام»:
- *  - بطاقة ملخص (إجمالي الحفظ والمراجعة، الهدف اليومي، نسبة الإنجاز).
- *  - جدول إنجازه يومًا بيوم لآخر 7 أو 14 يومًا (جدول للحاسوب، بطاقات للهاتف).
+ * بطاقة تفاصيل الطالب المختار وجدول إنجازه اليومي (للحاسوب والهاتف) داخل تبويب الاستعلام.
  */
 import { CheckCircle2, Target } from 'lucide-react';
-import { DailyWirdEntry, StudentProfile, WIRD_CATEGORIES } from '../../types';
+import { DailyWirdEntry, StudentProfile } from '../../types';
 import {
   formatArabicDateFull,
   formatArabicDateShort,
@@ -14,12 +12,13 @@ import {
 } from '../../utils/wirdFormat';
 import {
   computeDayGoalPercent,
-  getCompletedCategories,
-  getDailyGoal,
+  getDailyCombinedGoal,
   getEntryTotalPages,
+  getTargetReviewTotal,
+  hasSplitReviewTarget,
 } from '../../utils/wirdStats';
 import { WirdCategoryCell } from '../common/WirdCategoryCell';
-import { SupervisorStudentRow } from './supervisorShared';
+import { SupervisorStudentRow } from './SupervisorRankingTab';
 
 interface SupervisorStudentScheduleProps {
   inspectedRow: SupervisorStudentRow;
@@ -30,6 +29,7 @@ interface SupervisorStudentScheduleProps {
   onEditTarget: (student: StudentProfile) => void;
 }
 
+// جدول أسبوعي لطالب واحد يعرضه المشرف: ما سجّله الطالب في كل يوم من أيام التسجيل
 export function SupervisorStudentSchedule({
   inspectedRow,
   inquiryDates,
@@ -39,7 +39,9 @@ export function SupervisorStudentSchedule({
   onEditTarget,
 }: SupervisorStudentScheduleProps) {
   const { student, stats } = inspectedRow;
-  const combinedGoal = getDailyGoal(student.target);
+  const reviewGoalTotal = getTargetReviewTotal(student.target);
+  const combinedGoal = getDailyCombinedGoal(student.target);
+  const splitReview = hasSplitReviewTarget(student.target);
 
   return (
     <div className="lg:col-span-8 space-y-5">
@@ -79,8 +81,15 @@ export function SupervisorStudentSchedule({
               {formatPages(stats.totalReviewPages)}
             </div>
             <div className="text-[11px] text-neutral-500 tabular-nums mt-0.5">
-              الهدف اليومي: {formatPages(student.target.totalReviewPages)} ص
+              الهدف اليومي: {formatPages(reviewGoalTotal)} ص
             </div>
+            {splitReview && (
+              <div className="text-[10px] text-neutral-500 tabular-nums mt-1 leading-relaxed">
+                ضبط {formatPages(student.target.dabtPages ?? 0)} · كبرى{' '}
+                {formatPages(student.target.majorReviewPages ?? 0)} · صغرى{' '}
+                {formatPages(student.target.minorReviewPages ?? 0)}
+              </div>
+            )}
           </div>
 
           <div className="p-3.5 rounded-2xl bg-[#F7F8FA]">
@@ -140,11 +149,10 @@ export function SupervisorStudentSchedule({
             <thead>
               <tr className="border-b border-neutral-200 bg-[#F7F8FA] text-xs font-semibold text-neutral-600">
                 <th className="py-3 px-4">اليوم والتاريخ</th>
-                {WIRD_CATEGORIES.map((c) => (
-                  <th key={c.key} className="py-3 px-3">
-                    {c.name}
-                  </th>
-                ))}
+                <th className="py-3 px-3">الحفظ</th>
+                <th className="py-3 px-3">الضبط</th>
+                <th className="py-3 px-3">المراجعة الكبرى</th>
+                <th className="py-3 px-3">المراجعة الصغرى</th>
                 <th className="py-3 px-4">الإجمالي</th>
               </tr>
             </thead>
@@ -158,11 +166,18 @@ export function SupervisorStudentSchedule({
                     <td className="py-3.5 px-4 font-medium text-[#0D1117] whitespace-nowrap">
                       {formatArabicDateFull(dateStr)}
                     </td>
-                    {WIRD_CATEGORIES.map((c) => (
-                      <td key={c.key} className="py-3.5 px-3">
-                        <WirdCategoryCell item={entry?.[c.key]} />
-                      </td>
-                    ))}
+                    <td className="py-3.5 px-3">
+                      <WirdCategoryCell item={entry?.hifz} />
+                    </td>
+                    <td className="py-3.5 px-3">
+                      <WirdCategoryCell item={entry?.dabt} />
+                    </td>
+                    <td className="py-3.5 px-3">
+                      <WirdCategoryCell item={entry?.majorReview} />
+                    </td>
+                    <td className="py-3.5 px-3">
+                      <WirdCategoryCell item={entry?.minorReview} />
+                    </td>
                     <td className="py-3.5 px-4 whitespace-nowrap">
                       {total > 0 ? (
                         <div className="space-y-0.5">
@@ -191,7 +206,14 @@ export function SupervisorStudentSchedule({
             const entry = getEntryForDate(student.id, dateStr);
             const total = entry ? getEntryTotalPages(entry) : 0;
 
-            const completedRows = getCompletedCategories(entry);
+            const completedRows = entry
+              ? [
+                  { label: 'الحفظ', item: entry.hifz },
+                  { label: 'الضبط', item: entry.dabt },
+                  { label: 'المراجعة الكبرى', item: entry.majorReview },
+                  { label: 'المراجعة الصغرى', item: entry.minorReview },
+                ].filter((r) => r.item.completed && r.item.pages > 0)
+              : [];
 
             return (
               <div key={dateStr} className="p-4 space-y-2.5">
@@ -213,10 +235,10 @@ export function SupervisorStudentSchedule({
                   <div className="space-y-1.5 pt-1">
                     {completedRows.map((row) => (
                       <div
-                        key={row.key}
+                        key={row.label}
                         className="p-2.5 rounded-xl bg-[#F7F8FA] border border-neutral-200/70 space-y-1"
                       >
-                        <div className="text-xs font-bold text-[#0D1117]">{row.name}</div>
+                        <div className="text-xs font-bold text-[#0D1117]">{row.label}</div>
                         {formatWirdCategoryRange(row.item) && (
                           <div className="text-xs text-[#0D1117] font-medium">
                             {formatWirdCategoryRange(row.item)}

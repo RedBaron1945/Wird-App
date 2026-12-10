@@ -1,18 +1,18 @@
 /**
- * المكوّن الجذري: يختار الشاشة المناسبة حسب حالة المستخدم.
- *
- *   جارٍ التحقق من الجلسة  → مؤشر تحميل
- *   لا يوجد مستخدم         → شاشة الدخول
- *   طالب                   → لوحة الطالب
- *   مشرف                   → لوحة المشرف
- *
- * لا نستخدم مكتبة توجيه (Router) لأن التطبيق شاشة واحدة لكل دور مع تبويبات داخلية.
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
  */
+
 import { WirdProvider, useWird } from './context/WirdContext';
 import { LoginView } from './components/auth/LoginView';
 import { StudentDashboard } from './components/student/StudentDashboard';
 import { SupervisorDashboard } from './components/supervisor/SupervisorDashboard';
+import { SupportDashboard } from './components/support/SupportDashboard';
 
+/**
+ * يختار الشاشة المناسبة حسب حالة المستخدم:
+ * تحميل ← دائرة انتظار، غير مسجّل ← تسجيل الدخول، ثم لوحة الدعم أو الطالب أو المشرف.
+ */
 function WirdAppShell() {
   const { currentUser, authLoading } = useWird();
 
@@ -24,15 +24,22 @@ function WirdAppShell() {
     );
   }
 
-  if (!currentUser) return <LoginView />;
+  if (!currentUser) {
+    return <LoginView />;
+  }
 
-  return currentUser.role === 'student' ? (
-    <StudentDashboard student={currentUser.profile} />
-  ) : (
-    <SupervisorDashboard supervisor={currentUser.profile} />
-  );
+  if (currentUser.role === 'support') {
+    return <SupportDashboard support={currentUser.profile} />;
+  }
+
+  if (currentUser.role === 'student') {
+    return <StudentDashboard student={currentUser.profile} />;
+  }
+
+  return <SupervisorDashboard supervisor={currentUser.profile} />;
 }
 
+// المكوّن الجذري: يغلّف التطبيق بمزوّد البيانات WirdProvider
 export default function App() {
   return (
     <WirdProvider>

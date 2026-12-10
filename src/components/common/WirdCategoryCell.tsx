@@ -4,9 +4,8 @@
 import { WirdCategoryItem } from '../../types';
 import { formatPages, formatWirdCategoryRange } from '../../utils/wirdFormat';
 
-/** يعرض نطاق الآيات (إن وُجد) وتحته عدد الصفحات */
+// خلية تعرض عدد صفحات نوع ورد واحد (أو شرطة إن لم يُنجز)
 export function WirdCategoryCell({ item }: { item?: WirdCategoryItem }) {
-  // خانة غير مكتملة ← نعرض شرطة «—» فقط
   if (!item || !item.completed || item.pages <= 0) {
     return <span className="text-neutral-400">—</span>;
   }

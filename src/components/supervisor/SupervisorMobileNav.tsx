@@ -1,9 +1,10 @@
 /**
- * شريط التنقل السفلي الثابت على الهاتف في واجهة المشرف
- * (على الحاسوب تظهر نفس التبويبات في الشريط العلوي DashboardHeader).
+ * شريط التنقل السفلي الثابت لشاشة الهاتف في واجهة المشرف.
  */
 import { Search, Target, Trophy, UserX } from 'lucide-react';
-import { SupervisorTab } from './supervisorShared';
+
+// تبويبات لوحة المشرف: الترتيب، المتأخرون، الاستعلام، الأهداف
+export type SupervisorTab = 'ranking' | 'missing' | 'inquiry' | 'targets';
 
 interface SupervisorMobileNavProps {
   activeTab: SupervisorTab;
@@ -11,12 +12,12 @@ interface SupervisorMobileNavProps {
   onSelectTab: (tab: SupervisorTab) => void;
 }
 
+// شريط التنقل السفلي للمشرف على الجوال
 export function SupervisorMobileNav({
   activeTab,
   missingCount,
   onSelectTab,
 }: SupervisorMobileNavProps) {
-  // التبويبات الأربع؛ تبويب «لم يسجلوا» يعرض بجانبه عدد الطلاب
   const tabs = [
     { id: 'ranking' as const, label: 'الترتيب', icon: Trophy },
     {
@@ -36,7 +37,6 @@ export function SupervisorMobileNav({
     >
       <div className="grid grid-cols-4 h-16 items-center">
         {tabs.map((tab) => {
-          // نضع الأيقونة في متغير يبدأ بحرف كبير لنستخدمه كمكوّن <Icon />
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
           return (

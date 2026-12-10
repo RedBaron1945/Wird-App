@@ -1,48 +1,60 @@
 /**
- * لوحة المشرف — المكوّن «المنسّق» لكل شاشة المشرف.
- *
- * يحسب مرة واحدة صفًّا لكل طالب (ملفه + إحصاءاته + تسجيله في «اليوم المرجعي»)،
- * ثم يشتق منه ما تحتاجه التبويبات الأربعة:
- *   - ترتيب الطلاب        → SupervisorRankingTab
- *   - من لم يسجّلوا        → SupervisorMissingTab
- *   - الاستعلام والجدول    → SupervisorInquiryTab
- *   - الأهداف             → SupervisorTargetsTab
- * ونافذة تعديل الهدف TargetModal مشتركة بين كل التبويبات.
+ * المنسق الرئيسي للوحة المشرف؛ يحسب ترتيب الطلاب والمتأخرين ويركّب التبويبات الفرعية.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useWird } from '../../context/WirdContext';
-import { useToast } from '../../hooks/useToast';
-import { StudentProfile, StudentTarget, SupervisorProfile } from '../../types';
-import { formatPages, getLastNDates, getTodayISO } from '../../utils/wirdFormat';
+import { StudentProfile, SupervisorProfile } from '../../types';
+import {
+  formatArabicDateShort,
+  formatPages,
+  getLastNDates,
+  getTodayISO,
+} from '../../utils/wirdFormat';
 import { computeStudentStats } from '../../utils/wirdStats';
+import { AppFooter } from '../common/AppFooter';
 import { DashboardHeader } from '../common/DashboardHeader';
 import { FirestoreRulesBanner } from '../common/FirestoreRulesBanner';
 import { ToastBanner } from '../common/ToastBanner';
 import { SupervisorInquiryTab } from './SupervisorInquiryTab';
 import { SupervisorKpiStrip } from './SupervisorKpiStrip';
 import { SupervisorMissingTab } from './SupervisorMissingTab';
-import { SupervisorMobileNav } from './SupervisorMobileNav';
-import { SupervisorRankingTab } from './SupervisorRankingTab';
-import { getSortValue, SortMetric, SupervisorTab } from './supervisorShared';
+import { SupervisorMobileNav, SupervisorTab } from './SupervisorMobileNav';
+import { SortMetric, SupervisorRankingTab } from './SupervisorRankingTab';
 import { SupervisorTargetsTab } from './SupervisorTargetsTab';
 import { TargetModal } from './TargetModal';
 
+// لوحة المشرف: تجمع الإحصائيات والتبويبات الأربعة وتدير اليوم المختار
 export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProfile }) {
-  const { logout, students, entries, updateStudentTarget, getEntryForDate } = useWird();
-  const { toastMessage, showToast, hideToast } = useToast();
-  const todayISO = getTodayISO();
+  const {
+    logout,
+    students,
+    entries,
+    loadedSinceDate,
+    loadingOlderEntries,
+    loadOlderEntries,
+    updateStudentTarget,
+    getEntryForDate,
+  } = useWird();
 
-  // ── حالة الشاشة ──
+  const todayISO = getTodayISO();
   const [activeTab, setActiveTab] = useState<SupervisorTab>('ranking');
-  const [referenceDate, setReferenceDate] = useState(todayISO); // اليوم الذي يتابعه المشرف
+  const [referenceDate, setReferenceDate] = useState<string>(todayISO);
   const [sortMetric, setSortMetric] = useState<SortMetric>('total');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedStudentId, setSelectedStudentId] = useState(students[0]?.id ?? '');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedStudentId, setSelectedStudentId] = useState<string>(students[0]?.id ?? '');
   const [historyRange, setHistoryRange] = useState<7 | 14>(7);
   const [editingTargetStudent, setEditingTargetStudent] = useState<StudentProfile | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  // ── بيانات مشتقّة ──
-  // صف لكل طالب: ملفه + إحصاءاته + تسجيله في اليوم المرجعي
+  // إذا اختار المشرف تاريخًا أقدم من البيانات المحمّلة نحمّل السجلات الأقدم تلقائيًا
+  useEffect(() => {
+    if (referenceDate < loadedSinceDate) {
+      void loadOlderEntries(referenceDate);
+    }
+  }, [referenceDate, loadedSinceDate, loadOlderEntries]);
+
+  const recentDates = useMemo(() => getLastNDates(7, todayISO), [todayISO]);
+
   const studentRows = useMemo(
     () =>
       students.map((student) => ({
@@ -53,14 +65,18 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
     [students, entries, referenceDate, getEntryForDate],
   );
 
-  // مرتّبون تنازليًا حسب المعيار المختار
-  const rankedStudents = useMemo(
-    () =>
-      [...studentRows].sort((a, b) => getSortValue(b, sortMetric) - getSortValue(a, sortMetric)),
-    [studentRows, sortMetric],
-  );
+  const rankedStudents = useMemo(() => {
+    const copy = [...studentRows];
+    copy.sort((a, b) => {
+      if (sortMetric === 'hifz') return b.stats.hifzPages - a.stats.hifzPages;
+      if (sortMetric === 'review') return b.stats.totalReviewPages - a.stats.totalReviewPages;
+      if (sortMetric === 'goal')
+        return b.stats.goalCompletionPercent - a.stats.goalCompletionPercent;
+      return b.stats.totalPages - a.stats.totalPages;
+    });
+    return copy;
+  }, [studentRows, sortMetric]);
 
-  // من لم يسجّل في اليوم المرجعي، الأقدم تسجيلًا أولًا
   const missingStudents = useMemo(
     () =>
       studentRows
@@ -69,75 +85,124 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
     [studentRows],
   );
 
-  // البحث بالاسم أو البريد أو السورة الحالية
+  const submittedCount = studentRows.length - missingStudents.length;
+  const circlePagesBreakdown = useMemo(() => {
+    let hifz = 0;
+    let dabt = 0;
+    let majorReview = 0;
+    let minorReview = 0;
+    let total = 0;
+    for (const row of studentRows) {
+      hifz += row.stats.hifzPages;
+      dabt += row.stats.dabtPages;
+      majorReview += row.stats.majorReviewPages;
+      minorReview += row.stats.minorReviewPages;
+      total += row.stats.totalPages;
+    }
+    return { hifz, dabt, majorReview, minorReview, total };
+  }, [studentRows]);
+
   const filteredInquiryStudents = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return rankedStudents;
-    return rankedStudents.filter(({ student }) =>
-      [student.name, student.email, student.currentSurah].some((text) =>
-        text.toLowerCase().includes(q),
-      ),
+    const queryText = searchQuery.trim().toLowerCase();
+    if (!queryText) return rankedStudents;
+    return rankedStudents.filter(
+      (row) =>
+        row.student.name.toLowerCase().includes(queryText) ||
+        row.student.email.toLowerCase().includes(queryText),
     );
   }, [rankedStudents, searchQuery]);
 
-  const inspectedRow =
-    studentRows.find((row) => row.student.id === selectedStudentId) ?? studentRows[0];
-  const totalCirclePages = studentRows.reduce((sum, row) => sum + row.stats.totalPages, 0);
+  const inspectedRow = useMemo(
+    () => studentRows.find((row) => row.student.id === selectedStudentId) ?? studentRows[0],
+    [studentRows, selectedStudentId],
+  );
 
-  // ── الأحداث ──
+  const inquiryDates = useMemo(
+    () => getLastNDates(historyRange, todayISO),
+    [historyRange, todayISO],
+  );
+
   const openStudentSchedule = (studentId: string) => {
     setSelectedStudentId(studentId);
     setActiveTab('inquiry');
   };
 
-  const handleSaveTarget = (studentId: string, target: StudentTarget) => {
+  // حفظ أهداف الطالب في Firestore بعد التعديل
+  const handleSaveTarget = (studentId: string, target: StudentProfile['target']) => {
     const student = students.find((s) => s.id === studentId);
     updateStudentTarget(studentId, target);
-    showToast(
-      `تم تحديث هدف الطالب ${student?.name ?? ''} (${formatPages(target.totalHifzPages)} حفظ · ${formatPages(target.totalReviewPages)} مراجعة).`,
+    setToastMsg(
+      `تم تحديث هدف الطالب ${student?.name ?? ''} (${formatPages(target.totalHifzPages)} حفظ · ${formatPages(target.dabtPages ?? 0)} ضبط · ${formatPages(target.majorReviewPages ?? 0)} كبرى · ${formatPages(target.minorReviewPages ?? 0)} صغرى).`,
     );
+    window.setTimeout(() => setToastMsg(null), 4500);
   };
 
   const editingTargetStats = editingTargetStudent
     ? computeStudentStats(editingTargetStudent, entries, referenceDate)
     : null;
 
-  const tab = (id: SupervisorTab, label: string) => ({
-    id,
-    label,
-    active: activeTab === id,
-    onClick: () => setActiveTab(id),
-  });
-
   return (
     <div className="min-h-screen bg-[#F7F8FA] text-[#0D1117] pb-24 md:pb-12">
       <DashboardHeader
         navAriaLabel="أقسام لوحة المشرف"
         navItems={[
-          tab('ranking', 'ترتيب الطلاب'),
-          tab('missing', `لم يسجلوا (${missingStudents.length})`),
-          tab('inquiry', 'الاستعلام والجدول'),
-          tab('targets', 'الأهداف'),
+          {
+            id: 'ranking',
+            label: 'ترتيب الطلاب',
+            active: activeTab === 'ranking',
+            onClick: () => setActiveTab('ranking'),
+          },
+          {
+            id: 'missing',
+            label: `لم يسجلوا (${missingStudents.length})`,
+            active: activeTab === 'missing',
+            onClick: () => setActiveTab('missing'),
+          },
+          {
+            id: 'inquiry',
+            label: 'الاستعلام والجدول',
+            active: activeTab === 'inquiry',
+            onClick: () => setActiveTab('inquiry'),
+          },
+          {
+            id: 'targets',
+            label: 'الأهداف',
+            active: activeTab === 'targets',
+            onClick: () => setActiveTab('targets'),
+          },
         ]}
         onLogout={logout}
       />
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 sm:pt-8 space-y-6">
         <FirestoreRulesBanner />
-        <ToastBanner message={toastMessage} onClose={hideToast} />
+        <ToastBanner message={toastMsg} onClose={() => setToastMsg(null)} />
 
         <SupervisorKpiStrip
           supervisor={supervisor}
           todayISO={todayISO}
           referenceDate={referenceDate}
-          recentDates={getLastNDates(7, todayISO)}
+          recentDates={recentDates}
           totalStudents={students.length}
-          submittedCount={studentRows.length - missingStudents.length}
+          submittedCount={submittedCount}
           missingCount={missingStudents.length}
-          totalCirclePages={totalCirclePages}
+          totalCirclePages={circlePagesBreakdown.total}
+          circlePagesBreakdown={circlePagesBreakdown}
           onChangeReferenceDate={setReferenceDate}
           onOpenMissingTab={() => setActiveTab('missing')}
         />
+
+        <div className="px-4 py-2.5 rounded-2xl bg-white border border-neutral-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-600">
+          <span>نطاق السجلات المحمّلة: من {formatArabicDateShort(loadedSinceDate)} حتى اليوم</span>
+          <button
+            type="button"
+            disabled={loadingOlderEntries}
+            onClick={() => loadOlderEntries()}
+            className="min-h-[32px] px-3 rounded-xl border border-neutral-200 bg-[#F7F8FA] hover:bg-neutral-100 disabled:opacity-60 font-semibold text-[#0D1117] transition-colors cursor-pointer"
+          >
+            {loadingOlderEntries ? 'جاري التحميل...' : 'تحميل 30 يومًا أقدم'}
+          </button>
+        </div>
 
         {activeTab === 'ranking' && (
           <SupervisorRankingTab
@@ -164,7 +229,7 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
             searchQuery={searchQuery}
             filteredInquiryStudents={filteredInquiryStudents}
             inspectedRow={inspectedRow}
-            inquiryDates={getLastNDates(historyRange, todayISO)}
+            inquiryDates={inquiryDates}
             historyRange={historyRange}
             getEntryForDate={getEntryForDate}
             onChangeSearchQuery={setSearchQuery}
@@ -181,6 +246,8 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
           />
         )}
       </main>
+
+      <AppFooter className="mt-4" />
 
       <SupervisorMobileNav
         activeTab={activeTab}

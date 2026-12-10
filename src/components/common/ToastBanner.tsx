@@ -1,6 +1,5 @@
 /**
- * شريط الإشعار المؤقت لعرض رسائل تأكيد الحفظ أو التحديث أو الحذف.
- * الرسالة وإخفاؤها التلقائي يديرهما الهوك useToast.
+ * شريط الإشعار المؤقت المشترك لعرض رسائل تأكيد الحفظ أو التحديث أو الحذف.
  */
 import { CheckCircle2 } from 'lucide-react';
 
@@ -9,8 +8,8 @@ interface ToastBannerProps {
   onClose: () => void;
 }
 
+// رسالة تنبيه صغيرة تظهر أسفل الشاشة مع زر إغلاق
 export function ToastBanner({ message, onClose }: ToastBannerProps) {
-  // لا توجد رسالة ← لا نعرض شيئًا
   if (!message) return null;
 
   return (

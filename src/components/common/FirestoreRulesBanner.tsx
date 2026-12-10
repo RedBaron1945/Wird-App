@@ -1,28 +1,43 @@
 /**
- * شريط تنبيه يظهر فقط عندما تمنع قواعد أمان Firestore القراءة أو الكتابة.
- * يشرح كيفية نشر القواعد الصحيحة، ويتيح نسخها وإعادة محاولة الاتصال.
- * (البيانات تبقى محفوظة محليًا في هذه الأثناء — انظر localCache.ts)
+ * شريط التنبيه الذي يظهر عند منع قواعد أمان Firestore للقراءة أو الكتابة، مع زر إعادة المحاولة.
  */
 import { useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronUp, Copy, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Check, Copy, ChevronDown, ChevronUp, RefreshCw } from 'lucide-react';
+import firestoreRulesText from '../../../firestore.rules?raw';
 import { useWird } from '../../context/WirdContext';
-// نقرأ ملف القواعد الفعلي من جذر المشروع كنص (ميزة ?raw في Vite) بدل نسخه يدويًا هنا
-import FIRESTORE_RULES from '../../../firestore.rules?raw';
 
-export function FirestoreRulesBanner() {
-  const { firestoreBlocked, retryFirestoreSync } = useWird();
+// نعرض نص ملف firestore.rules نفسه (يُقرأ كنص عند البناء)، فلا توجد نسختان قد تختلفان
+const RECOMMENDED_FIRESTORE_RULES = firestoreRulesText;
+
+interface FirestoreRulesBannerProps {
+  forceVisible?: boolean;
+  onRetry?: () => void;
+}
+
+/**
+ * تنبيه يظهر عندما ترفض قواعد Firestore الوصول، مع زر لنسخ القواعد الموصى بها
+ * (تُقرأ مباشرة من ملف firestore.rules) وزر لإعادة المحاولة.
+ */
+export function FirestoreRulesBanner({
+  forceVisible = false,
+  onRetry,
+}: FirestoreRulesBannerProps = {}) {
+  const { firestoreWarning, retryFirestoreSync } = useWird();
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
-  if (!firestoreBlocked) return null;
+  if (!forceVisible && !firestoreWarning) return null;
 
+  const handleRetry = onRetry ?? retryFirestoreSync;
+
+  // نسخ نص القواعد إلى الحافظة
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(FIRESTORE_RULES);
+      await navigator.clipboard.writeText(RECOMMENDED_FIRESTORE_RULES);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 3000);
     } catch {
-      // المتصفح رفض الوصول إلى الحافظة
+      // تجاهل رفض المتصفح للوصول إلى الحافظة
     }
   };
 
@@ -49,7 +64,7 @@ export function FirestoreRulesBanner() {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={retryFirestoreSync}
+            onClick={handleRetry}
             className="min-h-[36px] px-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <RefreshCw size={14} />
@@ -81,7 +96,7 @@ export function FirestoreRulesBanner() {
           dir="ltr"
           className="p-3 rounded-xl bg-[#12161f] text-neutral-100 text-xs font-mono overflow-x-auto leading-relaxed text-left"
         >
-          {FIRESTORE_RULES}
+          {RECOMMENDED_FIRESTORE_RULES}
         </pre>
       )}
     </div>

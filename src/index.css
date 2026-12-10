@@ -1,10 +1,5 @@
-/*
- * التنسيقات العامة. معظم التصميم مكتوب مباشرة بكلاسات Tailwind داخل المكوّنات؛
- * هنا فقط: الخطوط، متغيرات شاشة الدخول، وحركات الأنيميشن المخصصة.
- */
 @import 'tailwindcss';
 
-/* ألوان ومقاسات شاشة الدخول */
 :root {
   --wird-page-bg: #f1eeea;
   --wird-page-arc: #e3d9cf;
@@ -16,6 +11,8 @@
   --wird-muted-dark: #b8bcc4;
   --wird-input-bg: #f7f6f3;
   --wird-input-border: #dcd7cf;
+  --wird-demo-border: #ece8e2;
+  --wird-demo-icon-bg: #fdeee3;
   --wird-card-max-w: 1120px;
   --wird-card-min-h: 745px;
   --wird-card-radius: 32px;
@@ -23,11 +20,16 @@
   --wird-input-radius: 14px;
 }
 
-/* الخطوط: font-sans للنصوص، font-display للعناوين، font-mushaf لنص القرآن */
 @theme {
   --font-sans: 'IBM Plex Sans Arabic', 'Tajawal', system-ui, -apple-system, sans-serif;
   --font-display: 'Readex Pro', 'IBM Plex Sans Arabic', system-ui, sans-serif;
-  --font-mushaf: 'Amiri Quran', 'Traditional Arabic', serif;
+  --font-mushaf: 'KFGQPC Uthmanic Script HAFS', 'Amiri Quran', 'Traditional Arabic', serif;
+  --color-ink: #12161f;
+  --color-accent: #e8590c;
+  --color-accent-hover: #d9560f;
+  --color-accent-soft: #fdeee3;
+  --color-canvas: #f7f8fa;
+  --color-surface: #ffffff;
 }
 
 @layer base {
@@ -35,6 +37,11 @@
     font-family: var(--font-sans);
     scroll-behavior: smooth;
     -webkit-tap-highlight-color: transparent;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
   }
 
   h1,
@@ -47,6 +54,12 @@
 
   .font-mushaf {
     font-family: var(--font-mushaf);
+    letter-spacing: 0;
+    text-rendering: optimizeLegibility;
+    font-feature-settings:
+      'kern' 1,
+      'liga' 1,
+      'calt' 1;
   }
 
   .tabular-nums {
@@ -54,12 +67,46 @@
   }
 }
 
-/* مسافة سفلية تراعي شريط الإيماءات في iPhone */
 .pb-safe {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
-/* ── حركات شاشة الدخول: ظهور اللوحات، تنفّس الدائرة البرتقالية، واهتزاز البطاقة عند الخطأ ── */
+.wird-scroll-clean {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.wird-scroll-clean::-webkit-scrollbar {
+  display: none;
+}
+
+.mushaf-line-justified {
+  text-align: justify;
+  text-align-last: justify;
+  text-justify: inter-word;
+  line-height: 2.1;
+  letter-spacing: 0;
+  text-rendering: optimizeLegibility;
+}
+
+.mushaf-line-centered {
+  text-align: center;
+  text-align-last: center;
+  line-height: 2.1;
+  letter-spacing: 0;
+  text-rendering: optimizeLegibility;
+}
+
+.mushaf-verse-span {
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  border-radius: 6px;
+  word-break: keep-all;
+  overflow-wrap: normal;
+  letter-spacing: 0;
+}
+
 @keyframes wird-panel-enter {
   from {
     opacity: 0;
@@ -113,7 +160,6 @@
   animation: wird-card-shake 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
-/* احترام إعداد «تقليل الحركة» في نظام المستخدم */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

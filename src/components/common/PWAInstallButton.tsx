@@ -1,22 +1,21 @@
 /**
- * زر «تثبيت التطبيق» في الشريط العلوي (يعتمد على الهوك usePWAInstall).
- * على Android يفتح نافذة التثبيت الأصلية، وعلى iOS يعرض نافذة بخطوات التثبيت اليدوي.
+ * زر تثبيت التطبيق كـ PWA مع نافذة الإرشاد لأجهزة iOS.
  */
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { Download, Share, PlusSquare, X } from 'lucide-react';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 import { WIRD_LOGO_URL } from '../../types';
 
-export function PWAInstallButton() {
+// زر «تثبيت التطبيق» (في الآيفون يعرض شرح الإضافة للشاشة الرئيسية)
+export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showGuide, setShowGuide] = useState(false);
 
-  // نخفي الزر إن كان التطبيق مثبّتًا، أو إن كان المتصفح لا يدعم التثبيت ولم يكن iPhone
   if (isInstalled || (!isInstallable && !isIOS)) {
     return null;
   }
 
-  // Android/Chrome: نافذة التثبيت الأصلية · iPhone: نعرض خطوات التثبيت اليدوي
+  // عند الضغط: نافذة التثبيت في أندرويد، أو التعليمات في الآيفون
   const handleClick = async () => {
     if (isInstallable) {
       await install();
@@ -39,7 +38,6 @@ export function PWAInstallButton() {
         <span>تثبيت التطبيق</span>
       </button>
 
-      {/* نافذة خطوات التثبيت على iPhone (الضغط خارجها يغلقها) */}
       {showGuide && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D1117]/55 backdrop-blur-[2px] p-4"
@@ -48,7 +46,6 @@ export function PWAInstallButton() {
           aria-label="خطوات تثبيت تطبيق ورد على الهاتف"
           onClick={() => setShowGuide(false)}
         >
-          {/* stopPropagation: الضغط داخل النافذة لا يغلقها */}
           <div
             className="w-full max-w-sm rounded-3xl bg-white border border-neutral-200 p-6 shadow-2xl text-right space-y-4"
             onClick={(e) => e.stopPropagation()}
@@ -79,7 +76,6 @@ export function PWAInstallButton() {
               </button>
             </div>
 
-            {/* الخطوتان: زر المشاركة ثم «إضافة إلى الصفحة الرئيسية» */}
             <div className="space-y-3 text-xs sm:text-sm text-neutral-700 bg-[#F7F8FA] p-4 rounded-2xl border border-neutral-200/80">
               <div className="flex items-start gap-2.5">
                 <span className="w-6 h-6 rounded-full bg-[#0D1117] text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
@@ -114,4 +110,4 @@ export function PWAInstallButton() {
       )}
     </>
   );
-}
+};

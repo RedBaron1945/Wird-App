@@ -17,9 +17,16 @@
     "moduleDetection": "force",
     "jsx": "react-jsx",
     "allowImportingTsExtensions": true,
-    "noEmit": true
+    "noEmit": true,
+    "paths": {
+      "@/*": [
+        "./*"
+      ]
+    }
   },
   "exclude": [
-    "dist"
+    "dist",
+    "node_modules",
+    "cloudflare-worker"
   ]
 }

@@ -1,19 +1,20 @@
 /**
- * شاشة تسجيل الدخول: نموذج البريد وكلمة المرور (يمين) + لوحة الهوية البصرية (يسار، للشاشات الكبيرة).
- *
- * عند الخطأ تهتز البطاقة: نغيّر قيمة shakeKey فيُعاد رسم البطاقة وتُعاد حركة الاهتزاز من البداية.
- * لا يوجد هنا توجيه بعد النجاح؛ App.tsx يعرض اللوحة المناسبة تلقائيًا عندما يتغيّر currentUser.
+ * شاشة تسجيل الدخول لتطبيق «ورد» بنموذج البريد وكلمة المرور واللوحة التعريفية.
  */
 import React, { useState } from 'react';
 import { ArrowLeft, Eye, EyeOff, Loader2, Lock, Mail } from 'lucide-react';
 import { useWird } from '../../context/WirdContext';
 import { WIRD_LOGO_URL } from '../../types';
+import { AppFooter } from '../common/AppFooter';
 import { LoginBrandAside } from './LoginBrandAside';
+import { LoginInstallPromptModal } from './LoginInstallPromptModal';
 
+// فحص بسيط لصيغة البريد الإلكتروني قبل الإرسال
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// شاشة تسجيل الدخول بالبريد وكلمة المرور
 export function LoginView() {
-  const { login } = useWird();
+  const { login, authNotice } = useWird();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -22,12 +23,12 @@ export function LoginView() {
   const [shakeKey, setShakeKey] = useState(0);
   const [logoError, setLogoError] = useState(false);
 
-  /** إظهار رسالة خطأ مع حركة اهتزاز */
   const triggerError = (message: string) => {
     setError(message);
     setShakeKey((k) => k + 1);
   };
 
+  // يتحقق من الحقول ثم يحاول تسجيل الدخول، ويعرض رسالة الخطأ إن فشل
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
@@ -35,7 +36,6 @@ export function LoginView() {
     const trimmedEmail = email.trim();
     const trimmedPassword = password.trim();
 
-    // تحقق مبدئي في المتصفح قبل إرسال الطلب لـ Firebase
     if (!EMAIL_REGEX.test(trimmedEmail) || !trimmedPassword) {
       triggerError('البريد الإلكتروني أو كلمة المرور غير صحيحة');
       return;
@@ -57,7 +57,7 @@ export function LoginView() {
   return (
     <div
       dir="rtl"
-      className="relative min-h-dvh w-full overflow-hidden bg-[var(--wird-page-bg)] text-[var(--wird-dark)] font-sans flex items-center justify-center p-4 sm:p-6 lg:p-8"
+      className="relative min-h-dvh w-full overflow-hidden bg-[var(--wird-page-bg)] text-[var(--wird-dark)] font-sans flex flex-col items-center justify-center gap-4 p-4 sm:p-6 lg:p-8"
       style={{ letterSpacing: 0 }}
     >
       <div
@@ -75,7 +75,6 @@ export function LoginView() {
           shakeKey > 0 ? 'animate-wird-shake' : ''
         }`}
       >
-        {/* شريط علوي داكن يظهر على الهاتف فقط (بدل اللوحة الجانبية) */}
         <div className="flex min-[900px]:hidden items-center justify-between px-6 py-4 bg-[var(--wird-dark)] text-[var(--wird-white)] animate-wird-panel">
           <div className="flex items-center gap-3">
             {!logoError ? (
@@ -200,12 +199,12 @@ export function LoginView() {
               </div>
             </div>
 
-            {error && (
+            {(error || authNotice) && (
               <p
                 role="alert"
                 className="mt-4 text-[13px] font-medium text-[#c92a2a] bg-[#fff5f5] border border-[#fecaca] rounded-[12px] px-3.5 py-2.5 text-center"
               >
-                {error}
+                {error || authNotice}
               </p>
             )}
 
@@ -228,10 +227,14 @@ export function LoginView() {
               )}
             </button>
           </form>
+
+          <LoginInstallPromptModal />
         </section>
 
         <LoginBrandAside />
       </main>
+
+      <AppFooter className="relative z-10 py-2" />
     </div>
   );
 }

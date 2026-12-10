@@ -1,11 +1,10 @@
 /**
- * تبويب «الاستعلام»: قائمة جانبية للبحث عن طالب واختياره،
- * وبجانبها تفاصيله وجدول إنجازه (SupervisorStudentSchedule).
+ * تبويب الاستعلام عن طالب؛ يجمع شريط البحث الجانبي وبطاقة جدول الإنجاز.
  */
 import { ChevronLeft, Search } from 'lucide-react';
 import { DailyWirdEntry, StudentProfile } from '../../types';
 import { formatPages } from '../../utils/wirdFormat';
-import { SupervisorStudentRow } from './supervisorShared';
+import { SupervisorStudentRow } from './SupervisorRankingTab';
 import { SupervisorStudentSchedule } from './SupervisorStudentSchedule';
 
 interface SupervisorInquiryTabProps {
@@ -21,6 +20,7 @@ interface SupervisorInquiryTabProps {
   onEditTarget: (student: StudentProfile) => void;
 }
 
+// تبويب «الاستعلام»: اختيار طالب لعرض جدوله وتفاصيل ورده
 export function SupervisorInquiryTab({
   searchQuery,
   filteredInquiryStudents,
@@ -35,7 +35,6 @@ export function SupervisorInquiryTab({
 }: SupervisorInquiryTabProps) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-      {/* العمود الجانبي: البحث وقائمة الطلاب */}
       <aside className="lg:col-span-4 bg-white border border-neutral-200/90 rounded-3xl p-4 sm:p-5 space-y-4">
         <div>
           <h2 className="font-display text-base font-bold text-[#0D1117]">الاستعلام عن طالب</h2>
@@ -44,7 +43,6 @@ export function SupervisorInquiryTab({
           </p>
         </div>
 
-        {/* حقل البحث بالاسم (التصفية نفسها تتم في SupervisorDashboard) */}
         <div className="relative">
           <Search
             size={17}
@@ -64,7 +62,6 @@ export function SupervisorInquiryTab({
             <p className="py-6 text-center text-xs text-neutral-500">لا توجد نتائج مطابقة للبحث.</p>
           ) : (
             filteredInquiryStudents.map(({ student, stats }) => {
-              // الطالب المختار حاليًا يظهر بخلفية داكنة
               const isSelected = inspectedRow?.student.id === student.id;
               return (
                 <button
@@ -98,7 +95,6 @@ export function SupervisorInquiryTab({
         </div>
       </aside>
 
-      {/* العمود الرئيسي: تفاصيل الطالب المختار وجدول إنجازه */}
       {inspectedRow && (
         <SupervisorStudentSchedule
           inspectedRow={inspectedRow}

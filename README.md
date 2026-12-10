@@ -1,90 +1,79 @@
-# ورد
+# ورد — Wird
 
-منصة عربية (RTL) لمتابعة الورد القرآني اليومي للطلاب والمشرفين: تسجيل الحفظ والضبط والمراجعة الكبرى والصغرى، ومتابعة الإنجاز والأهداف.
+منصة ويب لمتابعة الورد القرآني اليومي في حلقات التحفيظ.
+A web app for tracking daily Quran memorization (wird) in Quran circles.
 
 ## الأدوار
 
-- **الطالب:** تسجيل وِرده اليومي بنطاق آيات من المصحف، وتحديد أهدافه، ومتابعة إنجازه.
-- **المشرف:** متابعة جميع الطلاب وإنجازهم وأهدافهم وسجلات وردهم.
+| الدور | ماذا يفعل |
+|---|---|
+| **الطالب** | يسجّل وِرده اليومي (الحفظ، الضبط، المراجعة الكبرى، الصغرى) باختيار الآيات من صفحة المصحف، ويتابع إنجازه وسجل أيامه |
+| **المشرف** | يتابع طلاب حلقته: الترتيب، ومن لم يسجّل، وجدول كل طالب، ويحدد الأهداف اليومية |
+| **الدعم الفني (IT)** | يدير الحسابات والحلقات، ومهلة التسجيل الأسبوعية، والإشعارات، والنشاط والنسخ الاحتياطي |
 
 ## التقنيات
 
-- React 19 و TypeScript
-- Vite و Tailwind CSS 4
-- Firebase: المصادقة وقاعدة بيانات Firestore
-- واجهة Quran.com لجلب السور والآيات
-- vite-plugin-pwa لتطبيق الويب التقدمي
-- أيقونات lucide-react
+React 19 · TypeScript · Vite · Tailwind CSS 4 · Firebase (Auth + Firestore + Cloud Messaging) · PWA · Cloudflare Worker (للإشعارات والتذكير اليومي) · Quran.com API
 
 ## التشغيل محليًا
 
-المتطلبات: Node.js 20.19 أو أحدث (أو 22.12 فأحدث).
+يحتاج **Node.js 20.19 أو أحدث**.
 
 ```bash
 npm install
 npm run dev
 ```
 
-يعمل التطبيق على `http://localhost:3000`. التطبيق قابل للتثبيت على الجوال كتطبيق ويب تقدمي (PWA).
-
-## الأوامر
+ثم افتح `http://localhost:3000`.
 
 | الأمر | الوظيفة |
-| --- | --- |
-| `npm run dev` | تشغيل خادم التطوير |
-| `npm run build` | بناء النسخة النهائية في مجلد `dist` |
-| `npm run preview` | معاينة النسخة المبنية |
-| `npm run lint` | فحص الأنواع عبر TypeScript |
-| `npm run format` | تنسيق الكود تلقائيًا عبر Prettier |
+|---|---|
+| `npm run dev` | تشغيل نسخة التطوير |
+| `npm run build` | بناء نسخة النشر في `dist/` |
+| `npm run preview` | معاينة نسخة النشر |
+| `npm run lint` | فحص الأنواع (TypeScript) |
+| `npm run format` | تنسيق الكود بـ Prettier |
 
-## هيكل المشروع
+### متغيرات البيئة
 
-> للشرح التفصيلي لطريقة عمل التطبيق وتدفّق البيانات راجع [`PROJECT_GUIDE.md`](PROJECT_GUIDE.md).
+انسخ `.env.example` إلى `.env.local` واملأ القيم (كلها اختيارية للتشغيل الأساسي؛ مطلوبة للإشعارات):
 
-```
-src/
-  main.tsx        نقطة البداية (تسجيل Service Worker ورسم التطبيق)
-  App.tsx         يختار الشاشة: تحميل / دخول / لوحة الطالب / لوحة المشرف
-  firebase.ts     تهيئة Firebase (auth و db)
-  types/          الأنواع المشتركة وثوابت فئات الورد الأربع (WIRD_CATEGORIES)
-  context/        WirdContext: يجمع الدخول والمزامنة ويقدّمها لكل المكوّنات عبر useWird()
-  hooks/
-    useAuthSession    تسجيل الدخول والخروج وتحديد دور المستخدم
-    useFirestoreSync  المزامنة اللحظية مع Firestore والحفظ والعمل بدون إنترنت
-    useMushafRange    منطق اختيار نطاق الآيات من المصحف
-    useToast          رسالة التأكيد المؤقتة
-    usePWAInstall     تثبيت التطبيق على الجهاز
-  services/
-    quranApi      واجهة Quran.com وحساب عدد الصفحات من عدد الأسطر
-    localCache    التخزين المحلي والسجلات المعلّقة
-  utils/
-    wirdStats       الإحصاءات (الصفحات، النسب، الأسابيع، التقويم)
-    wirdFormat      تنسيق التواريخ والأرقام ونطاقات الآيات
-    wirdNormalizers تحويل مستندات Firestore إلى أنواع التطبيق
-  data/           linkedAccounts: الحسابات المرتبطة افتراضيًا
-  components/
-    auth/         شاشة الدخول
-    common/       مكوّنات مشتركة (الترويسة، التنبيهات، مؤشرات التقدم، زر التثبيت)
-    student/      لوحة الطالب ونافذة التسجيل واختيار نطاق المصحف والتقويم
-    supervisor/   لوحة المشرف وتبويباتها (الترتيب، من لم يسجل، الاستعلام، الأهداف)
-public/           أيقونات PWA وصور المشاركة وشعار التطبيق
-firestore.rules   قواعد أمان Firestore
-```
-
-## إعداد Firebase
-
-إعدادات Firebase للويب في `src/firebase.ts`. مفتاح الويب معرّف عام وليس سرًّا، والحماية الفعلية تأتي من `firestore.rules`. انشر القواعد بعد أي تعديل:
-
-```bash
-firebase deploy --only firestore:rules
-```
-
-حساب المشرف محدد بمعرّفه في `SUPERVISOR_UID` داخل `src/data/linkedAccounts.ts` وفي `firestore.rules`، ويجب أن يتطابقا.
+- `VITE_FIREBASE_VAPID_KEY`: مفتاح Web Push من Firebase Console
+- `VITE_PUSH_WORKER_URL`: رابط Cloudflare Worker بعد نشره
+- `VITE_PUBLIC_APP_URL`: رابط موقعك (لوسوم معاينة الروابط)
 
 ## النشر
 
-```bash
-APP_URL=https://your-domain.com npm run build
+**الموقع (Cloudflare):** Build command `npm run build` · Output directory `dist`.
+
+**قواعد الأمان:** انسخ محتوى `firestore.rules` إلى Firebase Console ← Firestore Database ← Rules ← Publish.
+
+**Worker الإشعارات:** راجع التعليقات في أعلى `cloudflare-worker/worker.js` (المتغيرات والأسرار المطلوبة)، ثم انشره من مجلد `cloudflare-worker` بأداة `wrangler deploy`.
+
+## معرّفات ثابتة مهمة
+
+معرّف حساب الدعم (`SUPPORT_UID`) والمشرف الأصلي (`SUPERVISOR_UID`) مكتوبان في **ثلاثة أماكن يجب أن تتطابق**:
+
+1. `src/data/linkedAccounts.ts`
+2. `firestore.rules`
+3. `cloudflare-worker/worker.js`
+
+## هيكل المشروع
+
+```
+src/
+├── types/        شكل البيانات (الأنواع)
+├── utils/        دوال الحساب والتنسيق النقية (الإحصاءات، التواريخ، المهلة، النسخ الاحتياطي)
+├── services/     الاتصال بالخارج (Quran.com، التخزين المحلي، إشعارات الويب، تنظيف Firestore)
+├── data/         الحسابات المرتبطة والمعرّفات الثابتة
+├── hooks/        منطق React (الجلسة، المزامنة، المصحف، الإشعارات، إدارة الدعم)
+├── context/      المخزن المشترك للبيانات (WirdContext)
+└── components/
+    ├── auth/        شاشة الدخول
+    ├── common/      مكوّنات مشتركة
+    ├── student/     واجهة الطالب
+    ├── supervisor/  واجهة المشرف
+    └── support/     واجهة الدعم الفني
 ```
 
-ثم ارفع محتوى `dist/` على أي استضافة ثابتة. المتغير `APP_URL` اختياري: عند ضبطه يستبدل البناء عنوان المعاينة القديم داخل `index.html` (وسوم المشاركة `og:` و`canonical`) بعنوان موقعك الفعلي، وإن تركته فارغًا بقيت الوسوم تشير إلى عنوان المعاينة القديم.
+للشرح التفصيلي راجع [`PROJECT_GUIDE.md`](PROJECT_GUIDE.md).

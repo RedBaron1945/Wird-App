@@ -1,0 +1,547 @@
+/**
+ * هوك إدارة الإشعارات الاقتصادية من Firestore (أحدث 15 إشعارًا فقط مع تحميل الأقدم عند الطلب)
+ * وحالة إشعارات الويب الفورية (WPN) للمستخدم الحالي.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  addDoc,
+  arrayRemove,
+  arrayUnion,
+  collection,
+  doc,
+  DocumentData,
+  getDocs,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  QueryDocumentSnapshot,
+  setDoc,
+  startAfter,
+  writeBatch,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import { AppNotification, WpnStatus } from '../types';
+import { useWird } from '../context/WirdContext';
+import {
+  getPushWorkerUrl,
+  getVapidPublicKey,
+  getWpnStatus,
+  listenForegroundPush,
+  refreshFcmTokenSilently,
+  showLocalPushNotification,
+  subscribeToWebPush,
+  triggerWorkerWebPush,
+} from '../services/webPush';
+
+// مفاتيح التخزين المحلي: إلغاء المستخدم للإشعارات، ومزامنة رمز FCM مرة واحدة لكل جلسة
+const WPN_OPT_OUT_KEY = 'wird_wpn_opt_out_v1';
+const WPN_SYNCED_SESSION_KEY = 'wird_fcm_token_synced_v1';
+// عدد الإشعارات التي تُحمَّل في كل دفعة
+const NOTIFICATIONS_PAGE_SIZE = 15;
+
+// هل أوقف المستخدم إشعارات الجوال بنفسه؟
+function readOptOut(): boolean {
+  try {
+    return localStorage.getItem(WPN_OPT_OUT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+// يحفظ اختيار المستخدم بإيقاف أو تفعيل إشعارات الجوال
+function writeOptOut(optOut: boolean): void {
+  try {
+    if (optOut) {
+      localStorage.setItem(WPN_OPT_OUT_KEY, '1');
+    } else {
+      localStorage.removeItem(WPN_OPT_OUT_KEY);
+    }
+  } catch {
+    // تجاهل تعذر الكتابة في التخزين المحلي
+  }
+}
+
+// يحوّل مستند الإشعار من Firestore إلى كائن مرتب مع قيم افتراضية آمنة
+function normalizeNotificationDoc(id: string, data: Record<string, unknown>): AppNotification {
+  return {
+    id,
+    title: typeof data.title === 'string' ? data.title : 'إشعار من ورد',
+    body: typeof data.body === 'string' ? data.body : '',
+    recipientId: typeof data.recipientId === 'string' ? data.recipientId : 'all',
+    senderId: typeof data.senderId === 'string' ? data.senderId : '',
+    senderName: typeof data.senderName === 'string' ? data.senderName : 'إدارة ورد',
+    createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date().toISOString(),
+    readBy: Array.isArray(data.readBy)
+      ? data.readBy.filter((item): item is string => typeof item === 'string')
+      : [],
+    url: typeof data.url === 'string' ? data.url : '/',
+  };
+}
+
+/**
+ * هل هذا الإشعار موجّه لهذا المستخدم؟ يكون كذلك إذا كان:
+ * للجميع (all)، أو له شخصيًا، أو لدوره (role:...)، أو لحلقته (circle:...)، أو هو من أرسله.
+ */
+function isNotificationForUser(
+  item: AppNotification,
+  uid: string,
+  role: string,
+  userCircle: string,
+): boolean {
+  return (
+    item.recipientId === 'all' ||
+    item.recipientId === uid ||
+    item.recipientId === `role:${role}` ||
+    (Boolean(userCircle) && item.recipientId === `circle:${userCircle}`) ||
+    item.senderId === uid
+  );
+}
+
+// بيانات الإشعار الذي يرسله المشرف أو الدعم الفني
+export interface SendNotificationInput {
+  title: string;
+  body: string;
+  recipientId: string;
+}
+
+/**
+ * هوك الإشعارات: يعرض جرس الإشعارات داخل الموقع، ويدير اشتراك إشعارات الجوال (Push)،
+ * ويرسل إشعارات جديدة عبر Firestore و Cloudflare Worker.
+ */
+export function useNotifications() {
+  const { currentUser } = useWird();
+  const [recentNotifications, setRecentNotifications] = useState<AppNotification[]>([]);
+  const [olderNotifications, setOlderNotifications] = useState<AppNotification[]>([]);
+  const [hasMoreNotifications, setHasMoreNotifications] = useState<boolean>(false);
+  const [loadingMoreNotifications, setLoadingMoreNotifications] = useState<boolean>(false);
+  const [wpnStatus, setWpnStatus] = useState<WpnStatus>(() => getWpnStatus());
+  const [optedOut, setOptedOut] = useState<boolean>(() => readOptOut());
+  const [fcmTokenSaved, setFcmTokenSaved] = useState<boolean>(false);
+  const [wpnBusy, setWpnBusy] = useState<boolean>(false);
+  const [wpnFeedback, setWpnFeedback] = useState<string | null>(null);
+
+  const knownIdsRef = useRef<Set<string>>(new Set());
+  const initialLoadedRef = useRef<boolean>(false);
+  const lastCursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const currentDeviceTokenRef = useRef<string>('');
+  const recentPushTagsRef = useRef<Set<string>>(new Set());
+
+  const uid = currentUser?.profile.id || '';
+  const role = currentUser?.role;
+  const userCircle =
+    currentUser && 'circle' in currentUser.profile ? (currentUser.profile.circle || '').trim() : '';
+  const senderName = currentUser?.profile.name || 'إدارة ورد';
+  const hasVapidKey = Boolean(getVapidPublicKey());
+  const isWpnActive = wpnStatus === 'granted' && !optedOut;
+
+  useEffect(() => {
+    setWpnStatus(getWpnStatus());
+  }, [uid]);
+
+  // مزامنة أحدث 15 إشعارًا فقط لتقليل استهلاك القراءات اليومي
+  useEffect(() => {
+    if (!uid || !role) {
+      setRecentNotifications([]);
+      setOlderNotifications([]);
+      setHasMoreNotifications(false);
+      knownIdsRef.current.clear();
+      initialLoadedRef.current = false;
+      lastCursorRef.current = null;
+      return;
+    }
+
+    const latestQuery = query(
+      collection(db, 'notifications'),
+      orderBy('createdAt', 'desc'),
+      limit(NOTIFICATIONS_PAGE_SIZE),
+    );
+
+    const unsub = onSnapshot(
+      latestQuery,
+      (snap) => {
+        if (!lastCursorRef.current && snap.docs.length > 0) {
+          lastCursorRef.current = snap.docs[snap.docs.length - 1];
+        }
+        if (olderNotifications.length === 0) {
+          setHasMoreNotifications(snap.docs.length >= NOTIFICATIONS_PAGE_SIZE);
+        }
+
+        const relevant = snap.docs
+          .map((d) => normalizeNotificationDoc(d.id, d.data() as Record<string, unknown>))
+          .filter((item) => isNotificationForUser(item, uid, role, userCircle));
+
+        if (initialLoadedRef.current && getWpnStatus() === 'granted' && !readOptOut()) {
+          for (const item of relevant) {
+            if (
+              !knownIdsRef.current.has(item.id) &&
+              item.senderId !== uid &&
+              !item.readBy.includes(uid)
+            ) {
+              const tag = `notif-${item.id}`;
+              if (!recentPushTagsRef.current.has(tag)) {
+                recentPushTagsRef.current.add(tag);
+                void showLocalPushNotification(item.title, item.body, item.url, tag);
+              }
+            }
+          }
+        }
+
+        knownIdsRef.current = new Set(relevant.map((item) => item.id));
+        initialLoadedRef.current = true;
+        setRecentNotifications(relevant);
+      },
+      () => {
+        // تتجاهل الصلاحيات الممنوعة بهدوء دون تعطيل الواجهة
+      },
+    );
+
+    return () => unsub();
+  }, [uid, role, userCircle]);
+
+  const notifications = useMemo(() => {
+    const map = new Map<string, AppNotification>();
+    for (const item of recentNotifications) map.set(item.id, item);
+    for (const item of olderNotifications) {
+      if (!map.has(item.id)) map.set(item.id, item);
+    }
+    return Array.from(map.values()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }, [recentNotifications, olderNotifications]);
+
+  // تحميل دفعة أقدم من الإشعارات عند الضغط على «عرض المزيد»
+  const loadMoreNotifications = useCallback(async () => {
+    if (!uid || !role || !lastCursorRef.current || loadingMoreNotifications) {
+      return;
+    }
+    setLoadingMoreNotifications(true);
+    try {
+      const nextSnap = await getDocs(
+        query(
+          collection(db, 'notifications'),
+          orderBy('createdAt', 'desc'),
+          startAfter(lastCursorRef.current),
+          limit(NOTIFICATIONS_PAGE_SIZE),
+        ),
+      );
+
+      if (nextSnap.docs.length > 0) {
+        lastCursorRef.current = nextSnap.docs[nextSnap.docs.length - 1];
+      }
+      setHasMoreNotifications(nextSnap.docs.length >= NOTIFICATIONS_PAGE_SIZE);
+
+      const extra = nextSnap.docs
+        .map((d) => normalizeNotificationDoc(d.id, d.data() as Record<string, unknown>))
+        .filter((item) => isNotificationForUser(item, uid, role, userCircle));
+
+      if (extra.length > 0) {
+        setOlderNotifications((prev) => [...prev, ...extra]);
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'notifications');
+    } finally {
+      setLoadingMoreNotifications(false);
+    }
+  }, [uid, role, userCircle, loadingMoreNotifications]);
+
+  // مزامنة رمز FCM بصمت مرة واحدة في الجلسة إذا كان الإذن ممنوحًا سابقًا (دعم تعدد الأجهزة دون قراءات إضافية)
+  useEffect(() => {
+    if (!uid || !role || !isWpnActive || !hasVapidKey) return;
+    let active = true;
+
+    const sessionKey = `${WPN_SYNCED_SESSION_KEY}:${uid}`;
+    let cachedToken = '';
+    try {
+      cachedToken = sessionStorage.getItem(sessionKey) || '';
+    } catch {
+      cachedToken = '';
+    }
+    if (cachedToken) {
+      currentDeviceTokenRef.current = cachedToken;
+      setFcmTokenSaved(true);
+      return;
+    }
+
+    void refreshFcmTokenSilently().then(async (token) => {
+      if (!active || !token) return;
+      currentDeviceTokenRef.current = token;
+      setFcmTokenSaved(true);
+      try {
+        await setDoc(
+          doc(db, 'push_tokens', uid),
+          {
+            userId: uid,
+            role,
+            token,
+            tokens: arrayUnion(token),
+            enabled: true,
+            updatedAt: new Date().toISOString(),
+            userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 180) : '',
+          },
+          { merge: true },
+        );
+        try {
+          sessionStorage.setItem(sessionKey, token);
+        } catch {
+          // تجاهل
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, `push_tokens/${uid}`);
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [uid, role, isWpnActive, hasVapidKey]);
+
+  // الاستماع لرسائل FCM عند فتح التطبيق في المقدمة مع منع التكرار
+  useEffect(() => {
+    if (!isWpnActive) return;
+    let active = true;
+    let unsub: (() => void) | null = null;
+
+    void listenForegroundPush((title, body, tag) => {
+      if (!active) return;
+      if (tag && recentPushTagsRef.current.has(tag)) return;
+      if (tag) recentPushTagsRef.current.add(tag);
+      void showLocalPushNotification(title, body, '/', tag);
+    }).then((fn) => {
+      if (active) {
+        unsub = fn;
+      } else {
+        fn();
+      }
+    });
+
+    return () => {
+      active = false;
+      if (unsub) unsub();
+    };
+  }, [isWpnActive]);
+
+  const unreadCount = useMemo(() => {
+    if (!uid) return 0;
+    return notifications.filter((n) => n.senderId !== uid && !n.readBy.includes(uid)).length;
+  }, [notifications, uid]);
+
+  const enableWpn = useCallback(async () => {
+    if (!uid || !role) return;
+    setWpnBusy(true);
+    setWpnFeedback(null);
+    try {
+      const result = await subscribeToWebPush();
+      setWpnStatus(result.status);
+      setWpnFeedback(result.message);
+
+      if (result.status === 'granted') {
+        writeOptOut(false);
+        setOptedOut(false);
+        setFcmTokenSaved(Boolean(result.token));
+        if (result.token) {
+          currentDeviceTokenRef.current = result.token;
+          try {
+            sessionStorage.setItem(`${WPN_SYNCED_SESSION_KEY}:${uid}`, result.token);
+          } catch {
+            // تجاهل
+          }
+        }
+
+        await setDoc(
+          doc(db, 'push_tokens', uid),
+          {
+            userId: uid,
+            role,
+            token: result.token || '',
+            ...(result.token ? { tokens: arrayUnion(result.token) } : {}),
+            enabled: true,
+            updatedAt: new Date().toISOString(),
+            userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 180) : '',
+          },
+          { merge: true },
+        ).catch((error) => {
+          handleFirestoreError(error, OperationType.WRITE, `push_tokens/${uid}`);
+        });
+      }
+    } finally {
+      setWpnBusy(false);
+    }
+  }, [uid, role]);
+
+  const disableWpn = useCallback(async () => {
+    if (!uid || !role) return;
+    setWpnBusy(true);
+    setWpnFeedback(null);
+    try {
+      writeOptOut(true);
+      setOptedOut(true);
+      setFcmTokenSaved(false);
+      const tokenToRemove = currentDeviceTokenRef.current;
+      currentDeviceTokenRef.current = '';
+      try {
+        sessionStorage.removeItem(`${WPN_SYNCED_SESSION_KEY}:${uid}`);
+      } catch {
+        // تجاهل
+      }
+      await setDoc(
+        doc(db, 'push_tokens', uid),
+        {
+          userId: uid,
+          role,
+          token: '',
+          ...(tokenToRemove ? { tokens: arrayRemove(tokenToRemove) } : {}),
+          enabled: false,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true },
+      ).catch((error) => {
+        handleFirestoreError(error, OperationType.UPDATE, `push_tokens/${uid}`);
+      });
+      setWpnFeedback('تم إيقاف إشعارات المتصفح على هذا الجهاز.');
+    } finally {
+      setWpnBusy(false);
+    }
+  }, [uid, role]);
+
+  const sendTestNotification = useCallback(async () => {
+    const workerUrl = getPushWorkerUrl();
+    if (workerUrl && uid && hasVapidKey) {
+      setWpnBusy(true);
+      try {
+        const res = await triggerWorkerWebPush({
+          title: 'إشعار تجريبي خلفي من ورد',
+          body: 'ربط Firebase Spark + Cloudflare Worker يعمل بنجاح وستصلك الإشعارات حتى والتطبيق مغلق.',
+          recipientId: uid,
+          url: '/',
+          tag: `wird-test-${Date.now()}`,
+        });
+        if (res.ok && res.sent > 0) {
+          setWpnFeedback('تم إرسال إشعار حقيقي عبر Cloudflare + FCM إلى جهازك بنجاح.');
+          return;
+        }
+        if (res.ok && res.total === 0) {
+          setWpnFeedback(
+            'الخادم متصل، لكن لم يُحفظ رمز FCM لهذا الجهاز بعد؛ اضغط «إيقاف» ثم «تفعيل WPN» مجددًا.',
+          );
+          return;
+        }
+      } finally {
+        setWpnBusy(false);
+      }
+    }
+
+    const shown = await showLocalPushNotification(
+      'إشعار تجريبي من تطبيق ورد',
+      'تم تفعيل إشعارات الويب الفورية (WPN) بنجاح على جهازك.',
+    );
+    setWpnFeedback(
+      shown
+        ? 'تم إرسال إشعار محلي تجريبي الآن. لوصول الإشعارات والتطبيق مغلق تأكد من ضبط VITE_PUSH_WORKER_URL.'
+        : 'تعذر عرض الإشعار؛ تأكد من السماح بالإشعارات في إعدادات المتصفح.',
+    );
+  }, [uid, hasVapidKey]);
+
+  const markAsRead = useCallback(
+    async (notificationId: string) => {
+      if (!uid) return;
+      setOlderNotifications((prev) =>
+        prev.map((n) =>
+          n.id === notificationId && !n.readBy.includes(uid)
+            ? { ...n, readBy: [...n.readBy, uid] }
+            : n,
+        ),
+      );
+      try {
+        await setDoc(
+          doc(db, 'notifications', notificationId),
+          { readBy: arrayUnion(uid) },
+          { merge: true },
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `notifications/${notificationId}`);
+      }
+    },
+    [uid],
+  );
+
+  const markAllAsRead = useCallback(async () => {
+    if (!uid) return;
+    const unread = notifications.filter((n) => n.senderId !== uid && !n.readBy.includes(uid));
+    if (unread.length === 0) return;
+
+    setOlderNotifications((prev) =>
+      prev.map((n) => (!n.readBy.includes(uid) ? { ...n, readBy: [...n.readBy, uid] } : n)),
+    );
+
+    const batch = writeBatch(db);
+    for (const item of unread) {
+      batch.set(doc(db, 'notifications', item.id), { readBy: arrayUnion(uid) }, { merge: true });
+    }
+
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'notifications');
+    }
+  }, [uid, notifications]);
+
+  const sendNotification = useCallback(
+    async (input: SendNotificationInput) => {
+      if (!uid || (role !== 'supervisor' && role !== 'support')) {
+        throw new Error('لا تملك صلاحية إرسال الإشعارات.');
+      }
+      const cleanTitle = input.title.trim().slice(0, 100);
+      const cleanBody = input.body.trim().slice(0, 400);
+      const cleanRecipient = input.recipientId.trim() || 'role:student';
+
+      if (!cleanTitle || !cleanBody) {
+        throw new Error('يرجى إدخال عنوان ونص الإشعار.');
+      }
+
+      try {
+        const ref = await addDoc(collection(db, 'notifications'), {
+          title: cleanTitle,
+          body: cleanBody,
+          recipientId: cleanRecipient,
+          senderId: uid,
+          senderName,
+          createdAt: new Date().toISOString(),
+          readBy: [uid],
+          url: '/',
+        });
+
+        void triggerWorkerWebPush({
+          title: cleanTitle,
+          body: cleanBody,
+          recipientId: cleanRecipient,
+          url: '/',
+          tag: `notif-${ref.id}`,
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, 'notifications');
+        throw error;
+      }
+    },
+    [uid, role, senderName],
+  );
+
+  return {
+    notifications,
+    unreadCount,
+    hasMoreNotifications,
+    loadingMoreNotifications,
+    loadMoreNotifications,
+    wpnStatus,
+    isWpnActive,
+    hasVapidKey,
+    fcmTokenSaved,
+    wpnBusy,
+    wpnFeedback,
+    canSendNotifications: role === 'supervisor' || role === 'support',
+    enableWpn,
+    disableWpn,
+    sendTestNotification,
+    markAsRead,
+    markAllAsRead,
+    sendNotification,
+  };
+}

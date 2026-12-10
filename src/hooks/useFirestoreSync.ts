@@ -1,28 +1,30 @@
 /**
- * هوك المزامنة مع Firestore — قلب البيانات في التطبيق.
- *
- * القراءة (لحظية): نشترك بـ onSnapshot فتصلنا أي تغييرات فورًا دون إعادة تحميل.
- *   - الطالب: يشترك في مستنده وسجلاته فقط.
- *   - المشرف: يشترك في كل الطلاب وكل السجلات.
- *
- * الكتابة (Optimistic Update): عند التسجيل نحدّث الواجهة فورًا أولًا، ثم نرفع لـ Firestore.
- *   إن فشل الرفع (انقطاع إنترنت مثلًا) نضع السجل في قائمة «المعلّقة» في localStorage،
- *   ونعيد محاولة رفعه تلقائيًا عند وصول أي تحديث جديد من السحابة.
- *
- * الكاش: كل تغيير في الطلاب/السجلات يُحفظ في localStorage ليظهر فورًا عند فتح التطبيق.
+ * هوك المزامنة الاقتصادية مع Firestore: يحمّل فقط نافذة الأيام المطلوبة حاليًا
+ * ويجلب السجلات الأقدم عند الطلب بعمليات قراءة لمرة واحدة (getDocs) دون فهارس مركّبة.
  */
-import { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   collection,
+  deleteField,
   doc,
+  documentId,
+  getDocs,
   onSnapshot,
   query,
-  QuerySnapshot,
   setDoc,
   where,
 } from 'firebase/firestore';
-import { LINKED_STUDENTS, STUDENT_ANMAR_UID } from '../data/linkedAccounts';
-import { db } from '../firebase';
+import { LINKED_STUDENTS, UNIFIED_TARGET_POLICY_VERSION } from '../data/linkedAccounts';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import {
+  cleanupEmptyWirdEntryDoc,
+  cleanupLegacyStudentDoc,
+  sanitizeWirdEntryForFirestore,
+} from '../services/firestoreCleanup';
+import {
+  migrateStudentTargetsIfNeeded,
+  seedMissingLinkedStudentsOnce,
+} from '../services/seedLinkedStudents';
 import {
   addPendingEntryId,
   loadCachedEntries,
@@ -38,55 +40,80 @@ import {
   DailyWirdEntry,
   StudentProfile,
   StudentTarget,
-  WirdEntryPayload,
+  WeeklyDeadlineSettings,
 } from '../types';
-import {
-  extractActiveSurahFromPayload,
-  normalizeStudentDoc,
-  normalizeWirdEntryDoc,
-} from '../utils/wirdNormalizers';
+import { DEFAULT_WEEKLY_DEADLINE, normalizeWeeklyDeadlineSettings } from '../utils/wirdDeadline';
+import { formatDateISO, getRelativeDateISO, parseISODate } from '../utils/wirdFormat';
+import { normalizeStudentDoc, normalizeWirdEntryDoc } from '../utils/wirdNormalizers';
 import { getEntryTotalPages } from '../utils/wirdStats';
+import { ensureLinkedAccountsInFirestore } from './useAuthSession';
 
-/** Firestore يرفض الحقول ذات القيمة undefined، فنحذفها بتحويل الكائن إلى JSON والعودة */
-function withoutUndefined<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value));
-}
+// بيانات الورد التي يرسلها نموذج التسجيل (بدون المعرّف والتاريخ لأنهما يُحسبان تلقائيًا)
+export type WirdEntryPayload = Omit<DailyWirdEntry, 'id' | 'studentId' | 'date' | 'submittedAt'>;
 
-/** هل الخطأ سببه قواعد الأمان (firestore.rules)؟ */
-function isPermissionError(error: unknown): boolean {
+// عدد الأيام التي نحمّلها أول مرة (الطالب 30 يومًا، المشرف 14 يومًا)، ثم نزيد 30 يومًا عند «تحميل المزيد»
+const STUDENT_INITIAL_WINDOW_DAYS = 30;
+const SUPERVISOR_INITIAL_WINDOW_DAYS = 14;
+const LOAD_MORE_STEP_DAYS = 30;
+
+// هل الخطأ سببه رفض قواعد الأمان في Firestore؟
+function isPermissionBlockedError(error: unknown): boolean {
   return error instanceof Error && error.message.includes('Missing or insufficient permissions');
 }
 
-/**
- * يدمج السجلات القادمة من السحابة مع السجلات الموجودة محليًا:
- *  - نُبقي السجلات المحلية «المعلّقة» (لم تُرفع بعد) كي لا تختفي من الواجهة.
- *  - للطالب: نُبقي سجلات الطلاب الآخرين كما هي (لأن اشتراكه لا يشملها).
- *  - السجلات ذات 0 صفحة تعني «محذوف»، فلا نعرضها.
- */
+// يدمج سجلات السحابة ضمن النطاق الزمني المحدد دون مسح السجلات الأقدم المحمّلة عند الطلب
 function mergeSyncedEntries(
-  previous: DailyWirdEntry[],
-  remote: DailyWirdEntry[],
+  previousEntries: DailyWirdEntry[],
+  remoteEntries: DailyWirdEntry[],
+  windowSinceDateISO: string,
   ownStudentId?: string,
 ): DailyWirdEntry[] {
-  const pendingIds = new Set(loadPendingEntryIds());
+  const pendingSet = new Set(loadPendingEntryIds());
   const merged = new Map<string, DailyWirdEntry>();
 
-  for (const entry of previous) {
-    const isOtherStudent = ownStudentId !== undefined && entry.studentId !== ownStudentId;
-    if ((isOtherStudent || pendingIds.has(entry.id)) && getEntryTotalPages(entry) > 0) {
-      merged.set(entry.id, entry);
+  for (const item of previousEntries) {
+    const keepOtherStudent = ownStudentId && item.studentId !== ownStudentId;
+    const keepPending = pendingSet.has(item.id);
+    const keepOlderLoaded = item.date < windowSinceDateISO;
+    if ((keepOtherStudent || keepPending || keepOlderLoaded) && getEntryTotalPages(item) > 0) {
+      merged.set(item.id, item);
     }
   }
-  for (const entry of remote) {
-    if (getEntryTotalPages(entry) > 0) merged.set(entry.id, entry);
-    else merged.delete(entry.id);
+
+  for (const remote of remoteEntries) {
+    if (getEntryTotalPages(remote) > 0) {
+      merged.set(remote.id, remote);
+    } else {
+      merged.delete(remote.id);
+    }
   }
 
-  return [...merged.values()].sort((a, b) => b.date.localeCompare(a.date));
+  return Array.from(merged.values()).sort((a, b) => b.date.localeCompare(a.date));
 }
 
-/** يعيد محاولة رفع السجلات المعلّقة، ويُرجع معرّفات ما لم يُرفع بعد */
-async function flushPendingEntries(user: AuthUser): Promise<string[]> {
+// يضيف السجلات الأقدم (من زر «تحميل المزيد») إلى السجلات الحالية دون تكرار
+function mergeOlderEntries(
+  previousEntries: DailyWirdEntry[],
+  olderEntries: DailyWirdEntry[],
+): DailyWirdEntry[] {
+  const merged = new Map<string, DailyWirdEntry>();
+  for (const item of previousEntries) {
+    if (getEntryTotalPages(item) > 0) merged.set(item.id, item);
+  }
+  for (const item of olderEntries) {
+    if (getEntryTotalPages(item) > 0) merged.set(item.id, item);
+  }
+  return Array.from(merged.values()).sort((a, b) => b.date.localeCompare(a.date));
+}
+
+/**
+ * يرفع السجلات التي حُفظت محليًا أثناء انقطاع الإنترنت إلى Firestore.
+ * يرجع قائمة السجلات التي ما زالت معلّقة (فشل رفعها أو لا تخص هذا الطالب).
+ */
+async function flushPendingEntriesToFirestore(
+  userRole: AuthUser['role'],
+  userId: string,
+): Promise<string[]> {
   const pendingIds = loadPendingEntryIds();
   if (pendingIds.length === 0) return [];
 
@@ -96,189 +123,410 @@ async function flushPendingEntries(user: AuthUser): Promise<string[]> {
   for (const entryId of pendingIds) {
     const entry = cached.find((e) => e.id === entryId);
     if (!entry) continue;
-    // الطالب لا يملك صلاحية رفع سجلات غيره (قد تكون من حساب آخر على نفس الجهاز)
-    if (user.role === 'student' && entry.studentId !== user.profile.id) {
+    if (userRole === 'student' && entry.studentId !== userId) {
       remaining.push(entryId);
       continue;
     }
     try {
-      await setDoc(doc(db, 'wird_entries', entryId), withoutUndefined(entry), { merge: true });
+      const cleanEntry = JSON.parse(JSON.stringify(sanitizeWirdEntryForFirestore(entry)));
+      await setDoc(doc(db, 'wird_entries', entryId), cleanEntry);
     } catch {
       remaining.push(entryId);
     }
   }
+
   return remaining;
 }
 
-function entriesFromSnapshot(snapshot: QuerySnapshot): DailyWirdEntry[] {
-  return snapshot.docs.map((d) => normalizeWirdEntryDoc(d.id, d.data()));
+// الدوال التي تستخدمها اشتراكات المزامنة لتحديث حالة الواجهة
+interface SyncCallbacks {
+  setStudents: React.Dispatch<React.SetStateAction<StudentProfile[]>>;
+  setEntries: React.Dispatch<React.SetStateAction<DailyWirdEntry[]>>;
+  clearWarning: () => void;
+  onError: (error: Error) => void;
+  onEntriesSnapshot: () => void;
 }
 
+// مزامنة الطالب: يستمع لمستنده الخاص ولسجلات ورده الأخيرة فقط
+function subscribeStudentSync(
+  studentId: string,
+  email: string,
+  sinceDateISO: string,
+  { setStudents, setEntries, clearWarning, onError, onEntriesSnapshot }: SyncCallbacks,
+) {
+  const unsubStudentDoc = onSnapshot(
+    doc(db, 'students', studentId),
+    (docSnap) => {
+      clearWarning();
+      if (!docSnap.exists()) return;
+      const rawData = docSnap.data() as Record<string, unknown>;
+      void cleanupLegacyStudentDoc(docSnap.id, rawData);
+      void migrateStudentTargetsIfNeeded([{ id: docSnap.id, rawData }]);
+      const normalized = normalizeStudentDoc(docSnap.id, rawData, email);
+      setStudents((prev) => {
+        const byId = new Map(prev.map((student) => [student.id, student]));
+        byId.set(studentId, normalized);
+        return Array.from(byId.values());
+      });
+    },
+    onError,
+  );
+
+  // استعلام اقتصادي يعتمد على الفهرس الأساسي للمعرّف (${studentId}_${date}) لآخر 30 يومًا فقط
+  const studentRecentQuery = query(
+    collection(db, 'wird_entries'),
+    where(documentId(), '>=', `${studentId}_${sinceDateISO}`),
+    where(documentId(), '<=', `${studentId}_9999-99-99`),
+  );
+  const unsubStudentEntries = onSnapshot(
+    studentRecentQuery,
+    (snapshot) => {
+      clearWarning();
+      onEntriesSnapshot();
+      const remoteEntries = snapshot.docs
+        .map((d) => normalizeWirdEntryDoc(d.id, d.data() as Record<string, unknown>))
+        .filter((item) => item.studentId === studentId);
+      setEntries((prev) => mergeSyncedEntries(prev, remoteEntries, sinceDateISO, studentId));
+    },
+    onError,
+  );
+
+  return () => {
+    unsubStudentDoc();
+    unsubStudentEntries();
+  };
+}
+
+// مزامنة المشرف: يحمّل قائمة الطلاب ويستمع لسجلات كل الطلاب في الفترة الأخيرة
+function subscribeSupervisorSync(
+  sinceDateISO: string,
+  { setStudents, setEntries, clearWarning, onError, onEntriesSnapshot }: SyncCallbacks,
+) {
+  // تحميل قائمة الطلاب مرة واحدة عند الفتح لتقليل القراءات المستمرة
+  void getDocs(collection(db, 'students'))
+    .then(async (snapshot) => {
+      clearWarning();
+      const existingIds = new Set(snapshot.docs.map((d) => d.id));
+      const newlySeeded = await seedMissingLinkedStudentsOnce({
+        role: 'supervisor',
+        existingStudentIds: existingIds,
+      });
+
+      void migrateStudentTargetsIfNeeded(
+        snapshot.docs.map((d) => ({
+          id: d.id,
+          rawData: d.data() as Record<string, unknown>,
+        })),
+      );
+
+      setStudents((prev) => {
+        const byId = new Map(prev.map((student) => [student.id, student]));
+        for (const seeded of newlySeeded) {
+          if (!byId.has(seeded.id)) byId.set(seeded.id, seeded);
+        }
+        for (const d of snapshot.docs) {
+          const rawData = d.data() as Record<string, unknown>;
+          void cleanupLegacyStudentDoc(d.id, rawData);
+          byId.set(d.id, normalizeStudentDoc(d.id, rawData, (rawData.email as string) || ''));
+        }
+        return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+      });
+    })
+    .catch((err) => onError(err as Error));
+
+  // مزامنة سجلات الورد لآخر 14 يومًا فقط بدل تحميل كامل تاريخ القاعدة
+  const recentEntriesQuery = query(
+    collection(db, 'wird_entries'),
+    where('date', '>=', sinceDateISO),
+  );
+  const unsubEntries = onSnapshot(
+    recentEntriesQuery,
+    (snapshot) => {
+      clearWarning();
+      onEntriesSnapshot();
+      const remoteEntries = snapshot.docs.map((d) => {
+        const normalized = normalizeWirdEntryDoc(d.id, d.data() as Record<string, unknown>);
+        if (getEntryTotalPages(normalized) <= 0) {
+          void cleanupEmptyWirdEntryDoc(d.id);
+        }
+        return normalized;
+      });
+      setEntries((prev) => mergeSyncedEntries(prev, remoteEntries, sinceDateISO));
+    },
+    onError,
+  );
+
+  return () => {
+    unsubEntries();
+  };
+}
+
+// يطرح عددًا من الأيام من تاريخ بصيغة YYYY-MM-DD
+function subtractDaysFromISO(dateISO: string, days: number): string {
+  const date = parseISODate(dateISO);
+  date.setDate(date.getDate() - days);
+  return formatDateISO(date);
+}
+
+/**
+ * هوك المزامنة مع Firestore للطالب والمشرف (الدعم الفني له هوك خاص useSupportAdmin).
+ * يعرض البيانات المخزّنة محليًا فورًا، ثم يحدّثها من السحابة، ويحفظ التعديلات في الوضع غير المتصل.
+ */
 export function useFirestoreSync(currentUser: AuthUser | null) {
-  // القيم الأولية من الكاش المحلي لعرض البيانات فورًا
   const [students, setStudents] = useState<StudentProfile[]>(loadCachedStudents);
   const [entries, setEntries] = useState<DailyWirdEntry[]>(loadCachedEntries);
-  // true عندما تمنع قواعد الأمان الوصول (يُظهر شريط التنبيه FirestoreRulesBanner)
-  const [firestoreBlocked, setFirestoreBlocked] = useState(false);
-  // زيادة هذا الرقم تعيد إنشاء الاشتراكات (زر «إعادة الاتصال»)
-  const [syncVersion, setSyncVersion] = useState(0);
+  const [deadlineSettings, setDeadlineSettings] =
+    useState<WeeklyDeadlineSettings>(DEFAULT_WEEKLY_DEADLINE);
+  const [firestoreWarning, setFirestoreWarning] = useState<string | null>(null);
+  const [syncVersion, setSyncVersion] = useState<number>(0);
+  const [loadedSinceDate, setLoadedSinceDate] = useState<string>(() =>
+    getRelativeDateISO(STUDENT_INITIAL_WINDOW_DAYS),
+  );
+  const [loadingOlderEntries, setLoadingOlderEntries] = useState<boolean>(false);
+
+  // نسخ في refs لاستخدامها داخل الدوال دون إعادة إنشائها
+  const loadedSinceRef = useRef<string>(loadedSinceDate);
+  const loadingOlderRef = useRef<boolean>(false);
 
   const retryFirestoreSync = useCallback(() => {
-    setFirestoreBlocked(false);
+    setFirestoreWarning(null);
     setSyncVersion((v) => v + 1);
   }, []);
 
-  const clearWarning = useCallback(() => setFirestoreBlocked(false), []);
-
-  const reportError = useCallback((error: unknown) => {
-    if (isPermissionError(error)) setFirestoreBlocked(true);
-    console.warn('Firestore error:', error);
+  const clearWarning = useCallback(() => {
+    setFirestoreWarning(null);
   }, []);
 
-  // حفظ نسخة محلية عند كل تغيير
-  useEffect(() => saveCachedStudents(students), [students]);
-  useEffect(() => saveCachedEntries(entries), [entries]);
-
-  // ── الاشتراكات اللحظية: تُنشأ عند الدخول وتُلغى عند الخروج ──
-  const role = currentUser?.role;
-  const userId = currentUser?.profile.id;
-  const userEmail = currentUser?.profile.email ?? '';
+  // حفظ نسخة محلية من الطلاب والسجلات عند كل تغيير (لتظهر فورًا في الزيارة القادمة)
+  useEffect(() => {
+    saveCachedStudents(students);
+  }, [students]);
 
   useEffect(() => {
-    if (!currentUser || !role || !userId) return;
-    let active = true;
+    saveCachedEntries(entries);
+  }, [entries]);
 
-    /** يُستدعى مع كل تحديث للسجلات: يدمجها ثم يحاول رفع المعلّقة */
-    const onEntries = (snapshot: QuerySnapshot, ownStudentId?: string) => {
-      setFirestoreBlocked(false);
-      setEntries((prev) => mergeSyncedEntries(prev, entriesFromSnapshot(snapshot), ownStudentId));
-      void flushPendingEntries(currentUser).then((remaining) => {
-        if (active) savePendingEntryIds(remaining);
-      });
+  // بدء الاشتراك في المزامنة حسب دور المستخدم، وإلغاؤه عند الخروج
+  useEffect(() => {
+    if (!currentUser || currentUser.role === 'support') return;
+
+    let active = true;
+    const { role, profile } = currentUser;
+    const initialDays =
+      role === 'student' ? STUDENT_INITIAL_WINDOW_DAYS : SUPERVISOR_INITIAL_WINDOW_DAYS;
+    const sinceDateISO = getRelativeDateISO(initialDays);
+    loadedSinceRef.current = sinceDateISO;
+    setLoadedSinceDate(sinceDateISO);
+
+    void ensureLinkedAccountsInFirestore(profile.id, profile.email);
+
+    // مزامنة إعداد المهلة الأسبوعية مباشرة حتى ينعكس تفعيل أو تعطيل الدعم الفني فورًا
+    const unsubDeadline = onSnapshot(
+      doc(db, 'settings', 'wird_deadline'),
+      (snap) => {
+        if (!active) return;
+        setDeadlineSettings(
+          snap.exists()
+            ? normalizeWeeklyDeadlineSettings(snap.data() as Record<string, unknown>)
+            : DEFAULT_WEEKLY_DEADLINE,
+        );
+      },
+      () => {
+        // تجاهل الصلاحية الممنوعة بهدوء حتى نشر القواعد
+      },
+    );
+
+    const callbacks: SyncCallbacks = {
+      setStudents,
+      setEntries,
+      clearWarning,
+      onError: (error: Error) => {
+        if (isPermissionBlockedError(error)) {
+          setFirestoreWarning('FIRESTORE_RULES_BLOCKED');
+        }
+      },
+      onEntriesSnapshot: () => {
+        void flushPendingEntriesToFirestore(role, profile.id).then((remaining) => {
+          if (active) savePendingEntryIds(remaining);
+        });
+      },
     };
 
-    const unsubscribers =
+    const unsubscribe =
       role === 'student'
-        ? [
-            // مستند الطالب نفسه (لتحديث الهدف إن غيّره المشرف)
-            onSnapshot(
-              doc(db, 'students', userId),
-              (snap) => {
-                setFirestoreBlocked(false);
-                if (!snap.exists()) return;
-                const profile = normalizeStudentDoc(snap.id, snap.data(), userEmail);
-                setStudents((prev) => [...prev.filter((s) => s.id !== userId), profile]);
-              },
-              reportError,
-            ),
-            // سجلات هذا الطالب فقط
-            onSnapshot(
-              query(collection(db, 'wird_entries'), where('studentId', '==', userId)),
-              (snap) => onEntries(snap, userId),
-              reportError,
-            ),
-          ]
-        : [
-            // كل الطلاب (مع إبقاء الطالب المرتبط ظاهرًا حتى لو لم يكن له مستند بعد)
-            onSnapshot(
-              collection(db, 'students'),
-              (snap) => {
-                setFirestoreBlocked(false);
-                setStudents((prev) => {
-                  const byId = new Map(prev.map((s) => [s.id, s]));
-                  if (!byId.has(STUDENT_ANMAR_UID)) {
-                    byId.set(STUDENT_ANMAR_UID, LINKED_STUDENTS[STUDENT_ANMAR_UID]);
-                  }
-                  for (const d of snap.docs) {
-                    const data = d.data();
-                    byId.set(d.id, normalizeStudentDoc(d.id, data, (data.email as string) || ''));
-                  }
-                  return [...byId.values()];
-                });
-              },
-              reportError,
-            ),
-            // كل السجلات
-            onSnapshot(collection(db, 'wird_entries'), (snap) => onEntries(snap), reportError),
-          ];
+        ? subscribeStudentSync(profile.id, profile.email, sinceDateISO, callbacks)
+        : subscribeSupervisorSync(sinceDateISO, callbacks);
 
     return () => {
       active = false;
-      unsubscribers.forEach((unsubscribe) => unsubscribe());
+      unsubDeadline();
+      unsubscribe();
     };
-    // نعيد الاشتراك فقط إذا تغيّر المستخدم نفسه (وليس عند كل تحديث لملفه)
-  }, [role, userId, userEmail, syncVersion, reportError]);
+  }, [
+    currentUser?.role,
+    currentUser?.profile.id,
+    currentUser?.profile.email,
+    clearWarning,
+    syncVersion,
+  ]);
 
-  /**
-   * حفظ ورد يوم: إن كانت كل الخانات فارغة فهذا يعني حذف تسجيل ذلك اليوم.
-   */
+  // تحميل سجلات أقدم عند الطلب فقط (بفترة إضافية أو حتى تاريخ معيّن) بقراءة لمرة واحدة
+  const loadOlderEntries = useCallback(
+    async (targetDateISO?: string) => {
+      if (!currentUser || currentUser.role === 'support') return;
+      if (loadingOlderRef.current) return;
+
+      const currentSince = loadedSinceRef.current;
+      if (targetDateISO && targetDateISO >= currentSince) return;
+
+      const defaultNextSince = subtractDaysFromISO(currentSince, LOAD_MORE_STEP_DAYS);
+      const nextSince =
+        targetDateISO && targetDateISO < defaultNextSince ? targetDateISO : defaultNextSince;
+
+      loadingOlderRef.current = true;
+      setLoadingOlderEntries(true);
+
+      try {
+        let snap;
+        if (currentUser.role === 'student') {
+          const uid = currentUser.profile.id;
+          snap = await getDocs(
+            query(
+              collection(db, 'wird_entries'),
+              where(documentId(), '>=', `${uid}_${nextSince}`),
+              where(documentId(), '<', `${uid}_${currentSince}`),
+            ),
+          );
+        } else {
+          snap = await getDocs(
+            query(
+              collection(db, 'wird_entries'),
+              where('date', '>=', nextSince),
+              where('date', '<', currentSince),
+            ),
+          );
+        }
+
+        const fetched = snap.docs
+          .map((d) => normalizeWirdEntryDoc(d.id, d.data() as Record<string, unknown>))
+          .filter((item) =>
+            currentUser.role === 'student' ? item.studentId === currentUser.profile.id : true,
+          );
+
+        loadedSinceRef.current = nextSince;
+        setLoadedSinceDate(nextSince);
+        if (fetched.length > 0) {
+          setEntries((prev) => mergeOlderEntries(prev, fetched));
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.LIST, 'wird_entries');
+      } finally {
+        loadingOlderRef.current = false;
+        setLoadingOlderEntries(false);
+      }
+    },
+    [currentUser],
+  );
+
   const submitWirdEntry = useCallback(
-    async (studentId: string, date: string, payload: WirdEntryPayload) => {
+    async (studentId: string, date: string, payload: WirdEntryPayload): Promise<boolean> => {
       const entryId = `${studentId}_${date}`;
-      const newEntry: DailyWirdEntry = {
+      const newEntry = sanitizeWirdEntryForFirestore({
         id: entryId,
         studentId,
         date,
-        ...payload,
+        hifz: payload.hifz,
+        dabt: payload.dabt,
+        majorReview: payload.majorReview,
+        minorReview: payload.minorReview,
         submittedAt: new Date().toISOString(),
-      };
-      const isDeletion = getEntryTotalPages(newEntry) === 0;
-      const activeSurah = extractActiveSurahFromPayload(payload);
-
-      // 1) تحديث الواجهة فورًا
-      setEntries((prev) => {
-        const others = prev.filter((e) => e.id !== entryId);
-        return isDeletion ? others : [newEntry, ...others];
       });
-      if (activeSurah) {
-        setStudents((prev) =>
-          prev.map((s) => (s.id === studentId ? { ...s, currentSurah: activeSurah } : s)),
+
+      const hasAnyCompleted = getEntryTotalPages(newEntry) > 0;
+      let previousEntry: DailyWirdEntry | undefined;
+
+      setEntries((prev) => {
+        previousEntry = prev.find((item) => item.studentId === studentId && item.date === date);
+        const filtered = prev.filter(
+          (item) => !(item.studentId === studentId && item.date === date),
         );
-      }
+        return hasAnyCompleted ? [newEntry, ...filtered] : filtered;
+      });
 
-      // 2) الرفع إلى Firestore: نستبدل المستند كاملًا (لا ندمجه مع القديم) كي تُحذف الخانات الملغاة
+      const cleanEntry = JSON.parse(JSON.stringify(newEntry));
+      const path = `wird_entries/${entryId}`;
       try {
-        await setDoc(doc(db, 'wird_entries', entryId), withoutUndefined(newEntry));
-        if (activeSurah) {
-          await setDoc(
-            doc(db, 'students', studentId),
-            { currentSurah: activeSurah },
-            { merge: true },
-          );
-        }
-        setFirestoreBlocked(false);
+        // استبدال المستند كاملًا بدون merge لضمان إزالة بيانات الآيات الملغاة
+        await setDoc(doc(db, 'wird_entries', entryId), cleanEntry);
+        setFirestoreWarning(null);
         removePendingEntryId(entryId);
+        return true;
       } catch (error) {
-        // 3) عند الفشل: نحفظه كمعلّق ليُعاد رفعه لاحقًا
+        if (isPermissionBlockedError(error)) {
+          // إعادة الحالة السابقة عند رفض الخادم للكتابة (مثل تجاوز مهلة الأسبوع)
+          setEntries((prev) => {
+            const filtered = prev.filter(
+              (item) => !(item.studentId === studentId && item.date === date),
+            );
+            return previousEntry ? [previousEntry, ...filtered] : filtered;
+          });
+          handleFirestoreError(error, OperationType.WRITE, path);
+          return false;
+        }
         addPendingEntryId(entryId);
-        reportError(error);
+        handleFirestoreError(error, OperationType.WRITE, path);
+        return true;
       }
     },
-    [reportError],
+    [],
   );
 
-  /** تحديث هدف طالب (من لوحة المشرف) */
-  const updateStudentTarget = useCallback(
-    async (studentId: string, target: StudentTarget) => {
-      setStudents((prev) => prev.map((s) => (s.id === studentId ? { ...s, target } : s)));
+  const updateStudentTarget = useCallback(async (studentId: string, target: StudentTarget) => {
+    const linked = LINKED_STUDENTS[studentId];
+    setStudents((prev) =>
+      prev.map((student) =>
+        student.id === studentId
+          ? {
+              ...student,
+              target,
+              targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
+            }
+          : student,
+      ),
+    );
 
-      // للطالب المرتبط نكتب اسمه أيضًا كي لا يُنشأ مستنده بهدف فقط بلا اسم
-      const linked = LINKED_STUDENTS[studentId];
-      const extra = linked ? { id: studentId, name: linked.name, role: 'student' } : {};
-      try {
-        await setDoc(doc(db, 'students', studentId), { ...extra, target }, { merge: true });
-        setFirestoreBlocked(false);
-      } catch (error) {
-        reportError(error);
+    const path = `students/${studentId}`;
+    try {
+      await setDoc(
+        doc(db, 'students', studentId),
+        {
+          ...(linked ? { id: studentId, name: linked.name, role: 'student' } : {}),
+          currentSurah: deleteField(),
+          targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
+          target: {
+            ...target,
+            dailyPagesGoal: deleteField(),
+          },
+        },
+        { merge: true },
+      );
+      setFirestoreWarning(null);
+    } catch (error) {
+      if (isPermissionBlockedError(error)) {
+        setFirestoreWarning('FIRESTORE_RULES_BLOCKED');
       }
-    },
-    [reportError],
-  );
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
+  }, []);
 
   return {
     students,
     entries,
-    firestoreBlocked,
+    deadlineSettings,
+    loadedSinceDate,
+    loadingOlderEntries,
+    loadOlderEntries,
+    firestoreWarning,
     clearWarning,
     retryFirestoreSync,
     submitWirdEntry,
