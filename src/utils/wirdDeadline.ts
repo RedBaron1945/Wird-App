@@ -14,6 +14,9 @@ export const ARABIC_WEEKDAYS = [
   'السبت',
 ] as const;
 
+/** الأيام المسموح فيها بتسجيل الورد: الأحد (0) حتى الأربعاء (3) حصريًا */
+export const ALLOWED_WIRD_WEEKDAYS = [0, 1, 2, 3] as const;
+
 const WEEKDAY_EN_TO_INDEX: Record<string, number> = {
   Sun: 0,
   Mon: 1,
@@ -71,6 +74,17 @@ export function getMostRecentAllowedWirdDate(fromDateISO: string): string {
     cursor = addDaysToISO(cursor, -1);
   }
   return fromDateISO;
+}
+
+/**
+ * يرجع تاريخ يوم الأحد القادم بعد التاريخ المحدد (الأحد -> +7 أيام، الإثنين -> +6 ... السبت -> +1).
+ */
+export function getNextSundayISO(fromDateISO: string): string {
+  const [y, m, d] = fromDateISO.split('-').map(Number);
+  if (!y || !m || !d) return fromDateISO;
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  const daysUntilNextSunday = dow === 0 ? 7 : 7 - dow;
+  return addDaysToISO(fromDateISO, daysUntilNextSunday);
 }
 
 export function normalizeWeeklyDeadlineSettings(
@@ -219,7 +233,7 @@ export function getNowPartsInTimeZone(
   }
 }
 
-function formatTimeArabic12h(timeHHMM: string): string {
+export function formatTimeArabic12h(timeHHMM: string): string {
   if (!isValidTimeHHMM(timeHHMM)) return timeHHMM;
   const [hStr, mStr] = timeHHMM.split(':');
   const h = Number(hStr);
@@ -331,7 +345,7 @@ export function evaluateWeeklyDeadline(
   };
 }
 
-function isDateLockedByDeadline(
+export function isDateLockedByDeadline(
   dateISO: string,
   settings: WeeklyDeadlineSettings | null | undefined,
   now: Date = new Date(),
@@ -365,4 +379,154 @@ export function isStudentDateBlocked(
   now: Date = new Date(),
 ): boolean {
   return getStudentDateLockReason(dateISO, settings, now) !== null;
+}
+
+export type DayRecordingStatus = 'rest' | 'open' | 'missed' | 'registered';
+
+export interface DayStatusOptions {
+  isRegistered?: boolean;
+  hasLateException?: boolean;
+  /** إعدادات الإغلاق الأسبوعي (افتراضيًا الخميس 4:00 م بتوقيت الرياض) */
+  cutoffDayOfWeek?: number;
+  cutoffTime?: string;
+  timeZone?: string;
+}
+
+/**
+ * يرجع تاريخ الأحد لبداية أسبوع التاريخ المحدد بصيغة YYYY-MM-DD (بحساب UTC نقي).
+ */
+export function getWeekSundayISO(dateISO: string): string {
+  const [y, m, d] = dateISO.split('-').map(Number);
+  if (!y || !m || !d) return dateISO;
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dow = dt.getUTCDay(); // 0=الأحد .. 6=السبت
+  return addDaysToISO(dateISO, -dow);
+}
+
+/**
+ * يرجع أيام التسجيل الأربعة لأسبوع معيّن (الأحد، الإثنين، الثلاثاء، الأربعاء).
+ */
+export function getWeekAllowedDates(weekSundayISO: string): string[] {
+  return [0, 1, 2, 3].map((offset) => addDaysToISO(weekSundayISO, offset));
+}
+
+/**
+ * يرجع جميع أيام الأسبوع السبعة (الأحد إلى السبت).
+ */
+export function getWeekAllDates(weekSundayISO: string): string[] {
+  return [0, 1, 2, 3, 4, 5, 6].map((offset) => addDaysToISO(weekSundayISO, offset));
+}
+
+/**
+ * يتحقق مما إذا كان وقت الآن (بتوقيت الرياض) قد تجاوز موعد إغلاق أسبوع تاريخ معيّن
+ * (الخميس 4:00 م بتوقيت الرياض افتراضيًا).
+ */
+export function isWeekClosedForDate(
+  dateISO: string,
+  now: Date = new Date(),
+  cutoffDayOfWeek: number = 4,
+  cutoffTime: string = '16:00',
+  timeZone: string = 'Asia/Riyadh',
+): boolean {
+  const weekSunday = getWeekSundayISO(dateISO);
+  const cutoffDateISO = addDaysToISO(weekSunday, cutoffDayOfWeek);
+  const { dateISO: todayISO, secondsOfDay } = getNowPartsInTimeZone(now, timeZone);
+  if (todayISO > cutoffDateISO) return true;
+  if (todayISO < cutoffDateISO) return false;
+  const safeTime = isValidTimeHHMM(cutoffTime) ? cutoffTime : '16:00';
+  const [h, m] = safeTime.split(':').map(Number);
+  return secondsOfDay >= (h * 60 + m) * 60;
+}
+
+/**
+ * الدالة الموحدة لحالة أي يوم وفق قاعدة أيام التسجيل (الأحد–الأربعاء، وإغلاق الخميس 4:00 م بتوقيت الرياض):
+ * - rest: الخميس–السبت
+ * - registered: يوم تسجيل تم فيه التسجيل
+ * - open: يوم تسجيل قبل الإغلاق ولم يُسجَّل بعد (أو باستثناء مسجَّل)
+ * - missed: يوم تسجيل بعد الإغلاق ولم يُسجَّل
+ */
+export function getDayStatus(
+  dateISO: string,
+  now: Date = new Date(),
+  options: DayStatusOptions = {},
+): DayRecordingStatus {
+  if (!isAllowedWirdDay(dateISO)) {
+    return 'rest';
+  }
+  if (options.isRegistered) {
+    return 'registered';
+  }
+  if (options.hasLateException) {
+    return 'open';
+  }
+  const closed = isWeekClosedForDate(
+    dateISO,
+    now,
+    options.cutoffDayOfWeek ?? 4,
+    options.cutoffTime ?? '16:00',
+    options.timeZone ?? 'Asia/Riyadh',
+  );
+  return closed ? 'missed' : 'open';
+}
+
+export interface WeekClosingSummary {
+  todayISO: string;
+  isTodayRestDay: boolean;
+  currentWeekSundayISO: string;
+  currentWeekAllowedDates: string[];
+  /** أيام التسجيل المطلوبة التي حان وقتها في هذا الأسبوع (تستبعد أيام الراحة والمستقبل) */
+  requiredDatesSoFar: string[];
+  /** اليوم الافتراضي لمحدد اليوم: اليوم في الأحد–الأربعاء، والأربعاء في الخميس–السبت */
+  defaultReferenceDateISO: string;
+  isCurrentWeekClosed: boolean;
+  cutoffDayLabel: string;
+  cutoffTimeLabel: string;
+  statusBannerText: string;
+}
+
+export function getWeekClosingSummary(
+  now: Date = new Date(),
+  settings?: WeeklyDeadlineSettings | null,
+): WeekClosingSummary {
+  const cutoffDow = settings?.cutoffDayOfWeek ?? 4;
+  const cutoffTime = isValidTimeHHMM(settings?.cutoffTime ?? '') ? settings!.cutoffTime : '16:00';
+  const timeZone = settings?.timeZone || 'Asia/Riyadh';
+
+  const { dateISO: todayISO } = getNowPartsInTimeZone(now, timeZone);
+  const isTodayRestDay = !isAllowedWirdDay(todayISO);
+  const currentWeekSundayISO = getWeekSundayISO(todayISO);
+  const currentWeekAllowedDates = getWeekAllowedDates(currentWeekSundayISO);
+  const requiredDatesSoFar = currentWeekAllowedDates.filter((d) => d <= todayISO);
+  const wednesdayISO = currentWeekAllowedDates[3];
+  const defaultReferenceDateISO = isTodayRestDay ? wednesdayISO : todayISO;
+
+  const isCurrentWeekClosed = isWeekClosedForDate(
+    currentWeekSundayISO,
+    now,
+    cutoffDow,
+    cutoffTime,
+    timeZone,
+  );
+  const cutoffDayLabel = ARABIC_WEEKDAYS[cutoffDow] ?? 'الخميس';
+  const cutoffTimeLabel = formatTimeArabic12h(cutoffTime);
+  const statusBannerText = isCurrentWeekClosed
+    ? 'الأسبوع أُغلق'
+    : `يُغلق ${cutoffDayLabel} ${cutoffTimeLabel}`;
+
+  return {
+    todayISO,
+    isTodayRestDay,
+    currentWeekSundayISO,
+    currentWeekAllowedDates,
+    requiredDatesSoFar,
+    defaultReferenceDateISO,
+    isCurrentWeekClosed,
+    cutoffDayLabel,
+    cutoffTimeLabel,
+    statusBannerText,
+  };
+}
+
+export function shiftDateISO(dateISO: string, deltaDays: number): string {
+  return addDaysToISO(dateISO, deltaDays);
 }

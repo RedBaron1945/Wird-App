@@ -21,6 +21,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
+  PREVIOUS_SUPERVISOR_UID,
   SUPERVISOR_UID,
   SUPPORT_UID,
   TAKWEEN_NASEEM_CIRCLE,
@@ -141,6 +142,20 @@ export function useSupportAdmin() {
         const loadedCircles = circleSnap.docs.map((d) =>
           normalizeCircleDoc(d.id, d.data() as Record<string, unknown>),
         );
+
+        // نقل الحلقات المرتبطة بمعرّف المشرف السابق إلى المعرّف الجديد (مرة واحدة)
+        for (const circle of loadedCircles) {
+          if (circle.supervisorId === PREVIOUS_SUPERVISOR_UID) {
+            circle.supervisorId = SUPERVISOR_UID;
+            void setDoc(
+              doc(db, 'circles', circle.id),
+              { supervisorId: SUPERVISOR_UID },
+              { merge: true },
+            ).catch((err) =>
+              handleFirestoreError(err, OperationType.UPDATE, `circles/${circle.id}`),
+            );
+          }
+        }
 
         const newlySeeded = await seedMissingLinkedStudentsOnce({
           role: 'support',

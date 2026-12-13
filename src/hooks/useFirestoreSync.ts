@@ -38,10 +38,12 @@ import {
 import {
   AuthUser,
   DailyWirdEntry,
+  LateExceptionRecord,
   StudentProfile,
   StudentTarget,
   WeeklyDeadlineSettings,
 } from '../types';
+import { subscribeActiveLateExceptions } from '../services/lateExceptions';
 import { DEFAULT_WEEKLY_DEADLINE, normalizeWeeklyDeadlineSettings } from '../utils/wirdDeadline';
 import { formatDateISO, getRelativeDateISO, parseISODate } from '../utils/wirdFormat';
 import { normalizeStudentDoc, normalizeWirdEntryDoc } from '../utils/wirdNormalizers';
@@ -277,6 +279,7 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
   const [entries, setEntries] = useState<DailyWirdEntry[]>(loadCachedEntries);
   const [deadlineSettings, setDeadlineSettings] =
     useState<WeeklyDeadlineSettings>(DEFAULT_WEEKLY_DEADLINE);
+  const [lateExceptions, setLateExceptions] = useState<LateExceptionRecord[]>([]);
   const [firestoreWarning, setFirestoreWarning] = useState<string | null>(null);
   const [syncVersion, setSyncVersion] = useState<number>(0);
   const [loadedSinceDate, setLoadedSinceDate] = useState<string>(() =>
@@ -352,6 +355,13 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
       },
     };
 
+    const unsubExceptions = subscribeActiveLateExceptions(
+      (records) => {
+        if (active) setLateExceptions(records);
+      },
+      role === 'student' ? profile.id : undefined,
+    );
+
     const unsubscribe =
       role === 'student'
         ? subscribeStudentSync(profile.id, profile.email, sinceDateISO, callbacks)
@@ -360,6 +370,7 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
     return () => {
       active = false;
       unsubDeadline();
+      unsubExceptions();
       unsubscribe();
     };
   }, [
@@ -481,48 +492,79 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
     [],
   );
 
-  const updateStudentTarget = useCallback(async (studentId: string, target: StudentTarget) => {
-    const linked = LINKED_STUDENTS[studentId];
-    setStudents((prev) =>
-      prev.map((student) =>
-        student.id === studentId
-          ? {
-              ...student,
-              target,
-              targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
-            }
-          : student,
-      ),
-    );
+  const updateStudentTarget = useCallback(
+    async (
+      studentId: string,
+      target: StudentTarget,
+      options?: { effectiveDate?: string; clearPending?: boolean },
+    ) => {
+      const linked = LINKED_STUDENTS[studentId];
+      const effectiveDate = options?.effectiveDate;
+      const clearPending = options?.clearPending;
 
-    const path = `students/${studentId}`;
-    try {
-      await setDoc(
-        doc(db, 'students', studentId),
-        {
+      setStudents((prev) =>
+        prev.map((student) => {
+          if (student.id !== studentId) return student;
+          if (effectiveDate) {
+            return {
+              ...student,
+              pendingTarget: target,
+              pendingTargetEffectiveDate: effectiveDate,
+              targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
+            };
+          }
+          const nextStudent: StudentProfile = {
+            ...student,
+            target,
+            targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
+          };
+          if (clearPending) {
+            delete nextStudent.pendingTarget;
+            delete nextStudent.pendingTargetEffectiveDate;
+          }
+          return nextStudent;
+        }),
+      );
+
+      const path = `students/${studentId}`;
+      try {
+        const docPayload: Record<string, unknown> = {
           ...(linked ? { id: studentId, name: linked.name, role: 'student' } : {}),
           currentSurah: deleteField(),
           targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
-          target: {
+        };
+
+        if (effectiveDate) {
+          docPayload.pendingTarget = target;
+          docPayload.pendingTargetEffectiveDate = effectiveDate;
+        } else {
+          docPayload.target = {
             ...target,
             dailyPagesGoal: deleteField(),
-          },
-        },
-        { merge: true },
-      );
-      setFirestoreWarning(null);
-    } catch (error) {
-      if (isPermissionBlockedError(error)) {
-        setFirestoreWarning('FIRESTORE_RULES_BLOCKED');
+          };
+          if (clearPending) {
+            docPayload.pendingTarget = deleteField();
+            docPayload.pendingTargetEffectiveDate = deleteField();
+          }
+        }
+
+        await setDoc(doc(db, 'students', studentId), docPayload, { merge: true });
+        setFirestoreWarning(null);
+      } catch (error) {
+        if (isPermissionBlockedError(error)) {
+          setFirestoreWarning('FIRESTORE_RULES_BLOCKED');
+        }
+        handleFirestoreError(error, OperationType.UPDATE, path);
       }
-      handleFirestoreError(error, OperationType.UPDATE, path);
-    }
-  }, []);
+    },
+    [],
+  );
 
   return {
     students,
     entries,
     deadlineSettings,
+    lateExceptions,
     loadedSinceDate,
     loadingOlderEntries,
     loadOlderEntries,

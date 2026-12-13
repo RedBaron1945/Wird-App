@@ -37,6 +37,7 @@ import {
 // مفاتيح التخزين المحلي: إلغاء المستخدم للإشعارات، ومزامنة رمز FCM مرة واحدة لكل جلسة
 const WPN_OPT_OUT_KEY = 'wird_wpn_opt_out_v1';
 const WPN_SYNCED_SESSION_KEY = 'wird_fcm_token_synced_v1';
+const TEST_NOTIFICATION_SENT_KEY = 'wird_test_notification_sent_v1';
 // عدد الإشعارات التي تُحمَّل في كل دفعة
 const NOTIFICATIONS_PAGE_SIZE = 15;
 
@@ -57,6 +58,24 @@ function writeOptOut(optOut: boolean): void {
     } else {
       localStorage.removeItem(WPN_OPT_OUT_KEY);
     }
+  } catch {
+    // تجاهل تعذر الكتابة في التخزين المحلي
+  }
+}
+
+function readTestNotificationSent(uid: string): boolean {
+  if (!uid) return false;
+  try {
+    return localStorage.getItem(`${TEST_NOTIFICATION_SENT_KEY}:${uid}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeTestNotificationSent(uid: string): void {
+  if (!uid) return;
+  try {
+    localStorage.setItem(`${TEST_NOTIFICATION_SENT_KEY}:${uid}`, '1');
   } catch {
     // تجاهل تعذر الكتابة في التخزين المحلي
   }
@@ -134,9 +153,13 @@ export function useNotifications() {
   const senderName = currentUser?.profile.name || 'إدارة ورد';
   const hasVapidKey = Boolean(getVapidPublicKey());
   const isWpnActive = wpnStatus === 'granted' && !optedOut;
+  const [hasSentTestNotification, setHasSentTestNotification] = useState<boolean>(() =>
+    readTestNotificationSent(uid),
+  );
 
   useEffect(() => {
     setWpnStatus(getWpnStatus());
+    setHasSentTestNotification(readTestNotificationSent(uid));
   }, [uid]);
 
   // مزامنة أحدث 15 إشعارًا فقط لتقليل استهلاك القراءات اليومي
@@ -403,6 +426,7 @@ export function useNotifications() {
   }, [uid, role]);
 
   const sendTestNotification = useCallback(async () => {
+    if (hasSentTestNotification) return;
     const workerUrl = getPushWorkerUrl();
     if (workerUrl && uid && hasVapidKey) {
       setWpnBusy(true);
@@ -415,12 +439,14 @@ export function useNotifications() {
           tag: `wird-test-${Date.now()}`,
         });
         if (res.ok && res.sent > 0) {
+          writeTestNotificationSent(uid);
+          setHasSentTestNotification(true);
           setWpnFeedback('تم إرسال إشعار حقيقي عبر Cloudflare + FCM إلى جهازك بنجاح.');
           return;
         }
         if (res.ok && res.total === 0) {
           setWpnFeedback(
-            'الخادم متصل، لكن لم يُحفظ رمز FCM لهذا الجهاز بعد؛ اضغط «إيقاف» ثم «تفعيل WPN» مجددًا.',
+            'الخادم متصل، لكن لم يُحفظ رمز الإشعارات لهذا الجهاز بعد؛ أعد تحميل الصفحة أو تحقق من صلاحية الإشعارات في المتصفح.',
           );
           return;
         }
@@ -431,14 +457,18 @@ export function useNotifications() {
 
     const shown = await showLocalPushNotification(
       'إشعار تجريبي من تطبيق ورد',
-      'تم تفعيل إشعارات الويب الفورية (WPN) بنجاح على جهازك.',
+      'تم تفعيل الإشعارات بنجاح على جهازك.',
     );
+    if (shown) {
+      writeTestNotificationSent(uid);
+      setHasSentTestNotification(true);
+    }
     setWpnFeedback(
       shown
-        ? 'تم إرسال إشعار محلي تجريبي الآن. لوصول الإشعارات والتطبيق مغلق تأكد من ضبط VITE_PUSH_WORKER_URL.'
+        ? 'تم إرسال إشعار تجريبي الآن بنجاح.'
         : 'تعذر عرض الإشعار؛ تأكد من السماح بالإشعارات في إعدادات المتصفح.',
     );
-  }, [uid, hasVapidKey]);
+  }, [uid, hasVapidKey, hasSentTestNotification]);
 
   const markAsRead = useCallback(
     async (notificationId: string) => {
@@ -536,6 +566,7 @@ export function useNotifications() {
     fcmTokenSaved,
     wpnBusy,
     wpnFeedback,
+    hasSentTestNotification,
     canSendNotifications: role === 'supervisor' || role === 'support',
     enableWpn,
     disableWpn,

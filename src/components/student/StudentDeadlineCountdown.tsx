@@ -134,12 +134,11 @@ export function StudentDeadlineCountdown({
   const remainingText = formatCountdownRTL(days, hours, minutes);
   const isClosingToday =
     !evalResult.isTodayLocked && evalResult.nextCutoffDateISO === evalResult.todayISO;
-  const tzSuffix = settings.timeZone === 'Asia/Riyadh' ? ' بتوقيت الرياض' : '';
   const cutoffDateLabel = isClosingToday
-    ? `يُغلق اليوم الساعة ${evalResult.nextCutoffTimeLabel}${tzSuffix}`
+    ? `يُغلق اليوم الساعة ${evalResult.nextCutoffTimeLabel}`
     : evalResult.isTodayLocked
-      ? `الموعد القادم: ${evalResult.nextCutoffDayLabel} الساعة ${evalResult.nextCutoffTimeLabel}${tzSuffix}`
-      : `يُغلق ${evalResult.nextCutoffDayLabel} الساعة ${evalResult.nextCutoffTimeLabel}${tzSuffix}`;
+      ? `الموعد القادم: ${evalResult.nextCutoffDayLabel} الساعة ${evalResult.nextCutoffTimeLabel}`
+      : `يُغلق ${evalResult.nextCutoffDayLabel} الساعة ${evalResult.nextCutoffTimeLabel}`;
 
   const urgency: CountdownUrgency = evalResult.isTodayLocked
     ? 'closed'

@@ -11,7 +11,7 @@ import { VerseSelection } from '../types';
 const API_BASE = 'https://api.quran.com/api/v4';
 // عدد صفحات مصحف المدينة، وعدد الأسطر في كل صفحة
 export const TOTAL_MUSHAF_PAGES = 604;
-const LINES_PER_PAGE = 15;
+export const LINES_PER_PAGE = 15;
 
 // سورة واحدة: اسمها وعدد آياتها وصفحة بدايتها ونهايتها
 export interface MushafChapter {
@@ -319,8 +319,7 @@ export async function getVerseSelectionByKey(
   return selection;
 }
 
-// ينشئ وصفًا مقروءًا للمقدار، مثل: «سورة البقرة (من آية 1 إلى 20)»
-function buildRangeSummaryText(from: VerseSelection, to: VerseSelection): string {
+export function buildRangeSummaryText(from: VerseSelection, to: VerseSelection): string {
   if (from.verseId === to.verseId) {
     return `سورة ${from.chapterNameArabic} (آية ${from.verseNumber})`;
   }
@@ -345,7 +344,7 @@ function countMatchingLines(
 }
 
 // تحويل عدد الأسطر في الصفحة الجزئية إلى أرباع صفحات منطقية
-function linesToQuarterPages(linesCount: number): number {
+export function linesToQuarterPages(linesCount: number): number {
   if (linesCount <= 0) return 0;
   if (linesCount <= 3) return 0.25;
   if (linesCount <= 7) return 0.5;

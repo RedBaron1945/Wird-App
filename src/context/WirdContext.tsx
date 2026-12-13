@@ -8,12 +8,13 @@ import { useFirestoreSync, WirdEntryPayload } from '../hooks/useFirestoreSync';
 import {
   AuthUser,
   DailyWirdEntry,
+  LateExceptionRecord,
   StudentProfile,
   StudentStats,
   StudentTarget,
   WeeklyDeadlineSettings,
 } from '../types';
-import { isStudentDateBlocked } from '../utils/wirdDeadline';
+import { getStudentDateLockReason } from '../utils/wirdDeadline';
 import { getTodayISO } from '../utils/wirdFormat';
 import { computeStudentStats, getEntryTotalPages } from '../utils/wirdStats';
 
@@ -27,13 +28,19 @@ interface WirdContextValue {
   students: StudentProfile[];
   entries: DailyWirdEntry[];
   deadlineSettings: WeeklyDeadlineSettings;
+  lateExceptions: LateExceptionRecord[];
+  hasLateException: (studentId: string, dateISO: string) => boolean;
   loadedSinceDate: string;
   loadingOlderEntries: boolean;
   loadOlderEntries: (targetDateISO?: string) => Promise<void>;
   login: (email: string, password: string) => Promise<LoginResult>;
   logout: () => Promise<void>;
   submitWirdEntry: (studentId: string, date: string, payload: WirdEntryPayload) => Promise<boolean>;
-  updateStudentTarget: (studentId: string, target: StudentTarget) => Promise<void>;
+  updateStudentTarget: (
+    studentId: string,
+    target: StudentTarget,
+    options?: { effectiveDate?: string; clearPending?: boolean },
+  ) => Promise<void>;
   getEntryForDate: (studentId: string, date: string) => DailyWirdEntry | undefined;
   getStudentStats: (studentId: string, referenceDate?: string) => StudentStats | undefined;
 }
@@ -51,6 +58,7 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
     students,
     entries,
     deadlineSettings,
+    lateExceptions,
     loadedSinceDate,
     loadingOlderEntries,
     loadOlderEntries,
@@ -69,14 +77,40 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
     return updated ? { role: 'student', profile: updated } : currentUser;
   }, [currentUser, students]);
 
+  const lateExceptionMap = useMemo(() => {
+    const map = new Map<string, LateExceptionRecord>();
+    for (const ex of lateExceptions) {
+      if (ex.active) {
+        map.set(`${ex.studentId}_${ex.date}`, ex);
+      }
+    }
+    return map;
+  }, [lateExceptions]);
+
+  const hasLateException = useCallback(
+    (studentId: string, dateISO: string) => {
+      const record = lateExceptionMap.get(`${studentId}_${dateISO}`);
+      if (!record || !record.active) return false;
+      if (typeof record.expiresAtMs === 'number' && Number.isFinite(record.expiresAtMs)) {
+        return Date.now() <= record.expiresAtMs;
+      }
+      return true;
+    },
+    [lateExceptionMap],
+  );
+
   const submitWirdEntry = useCallback(
     async (studentId: string, date: string, payload: WirdEntryPayload): Promise<boolean> => {
-      if (syncedUser?.role === 'student' && isStudentDateBlocked(date, deadlineSettings)) {
-        return false;
+      if (syncedUser?.role === 'student') {
+        const reason = getStudentDateLockReason(date, deadlineSettings);
+        if (reason === 'non-wird-day') return false;
+        if (reason === 'deadline' && !hasLateException(studentId, date)) {
+          return false;
+        }
       }
       return rawSubmitWirdEntry(studentId, date, payload);
     },
-    [syncedUser?.role, deadlineSettings, rawSubmitWirdEntry],
+    [syncedUser?.role, deadlineSettings, hasLateException, rawSubmitWirdEntry],
   );
 
   const logout = useCallback(async () => {
@@ -118,6 +152,8 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
       students,
       entries,
       deadlineSettings,
+      lateExceptions,
+      hasLateException,
       loadedSinceDate,
       loadingOlderEntries,
       loadOlderEntries,
@@ -137,6 +173,8 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
       students,
       entries,
       deadlineSettings,
+      lateExceptions,
+      hasLateException,
       loadedSinceDate,
       loadingOlderEntries,
       loadOlderEntries,

@@ -44,6 +44,7 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
     logout,
     entries,
     deadlineSettings,
+    hasLateException,
     loadedSinceDate,
     loadingOlderEntries,
     loadOlderEntries,
@@ -76,8 +77,14 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const getLockReason = useCallback(
-    (dateStr: string) => getStudentDateLockReason(dateStr, deadlineSettings, new Date(nowTick)),
-    [deadlineSettings, nowTick],
+    (dateStr: string) => {
+      const reason = getStudentDateLockReason(dateStr, deadlineSettings, new Date(nowTick));
+      if (reason === 'deadline' && hasLateException(student.id, dateStr)) {
+        return null;
+      }
+      return reason;
+    },
+    [deadlineSettings, nowTick, hasLateException, student.id],
   );
 
   const checkDateLocked = useCallback(

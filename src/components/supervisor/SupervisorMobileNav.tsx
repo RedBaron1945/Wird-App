@@ -1,7 +1,7 @@
 /**
- * شريط التنقل السفلي الثابت لشاشة الهاتف في واجهة المشرف.
+ * شريط التنقل السفلي الثابت لشاشة الهاتف في واجهة المشرف (الترتيب، لم يسجلوا مع عدّاد، الطالب، الأهداف).
  */
-import { Search, Target, Trophy, UserX } from 'lucide-react';
+import { Target, Trophy, User, UserX } from 'lucide-react';
 
 // تبويبات لوحة المشرف: الترتيب، المتأخرون، الاستعلام، الأهداف
 export type SupervisorTab = 'ranking' | 'missing' | 'inquiry' | 'targets';
@@ -26,7 +26,7 @@ export function SupervisorMobileNav({
       icon: UserX,
       count: missingCount,
     },
-    { id: 'inquiry' as const, label: 'الاستعلام', icon: Search },
+    { id: 'inquiry' as const, label: 'الطالب', icon: User },
     { id: 'targets' as const, label: 'الأهداف', icon: Target },
   ];
 
@@ -48,11 +48,18 @@ export function SupervisorMobileNav({
                 isActive ? 'text-[#E65300] font-semibold' : 'text-neutral-500'
               }`}
             >
-              <Icon size={20} />
-              <span className="text-[10px] whitespace-nowrap">
-                {tab.label}
-                {tab.count !== undefined && tab.count > 0 ? ` (${tab.count})` : ''}
+              <span className="relative">
+                <Icon size={20} />
+                {tab.count !== undefined && tab.count > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute -top-1.5 -left-2.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#E65300] text-white text-[10px] font-bold tabular-nums flex items-center justify-center leading-none"
+                  >
+                    {tab.count}
+                  </span>
+                )}
               </span>
+              <span className="text-[11px] whitespace-nowrap">{tab.label}</span>
             </button>
           );
         })}

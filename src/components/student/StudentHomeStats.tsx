@@ -443,11 +443,13 @@ export function StudentAchievementCard({
                 onClick={() =>
                   onOpenGoalModal(tile.key, showMissedGoalsOnRestDay ? firstMissedDay : selectedDay)
                 }
-                className={`min-w-0 rounded-[14px] border p-3 sm:p-3.5 text-right flex flex-col justify-between transition-all active:scale-[0.98] cursor-pointer ${
+                className={`min-w-0 overflow-hidden rounded-[14px] border ${
+                  goalTiles.length === 3 ? 'p-2.5 sm:p-3.5' : 'p-3 sm:p-3.5'
+                } text-right flex flex-col justify-between transition-all active:scale-[0.98] cursor-pointer ${
                   tileStyles.card
                 } ${isOddTrailing ? 'col-span-2' : ''}`}
               >
-                <div className="flex items-center justify-between gap-1.5 w-full">
+                <div className="flex items-center justify-between gap-1.5 w-full min-w-0">
                   <span
                     className={`text-[13px] font-medium leading-snug truncate ${tileStyles.title}`}
                   >
@@ -465,12 +467,17 @@ export function StudentAchievementCard({
 
                 <div
                   className={`font-display ${
-                    goalTiles.length === 3 ? 'text-[17px] sm:text-[20px]' : 'text-[20px]'
-                  } font-extrabold tabular-nums leading-tight mt-2 whitespace-nowrap ${
+                    goalTiles.length === 3
+                      ? 'text-[clamp(13px,3.5vw,19px)] sm:text-[20px]'
+                      : 'text-[clamp(16px,4.4vw,20px)]'
+                  } font-extrabold tabular-nums leading-tight mt-2 flex flex-wrap items-baseline gap-x-1 gap-y-0.5 max-w-full ${
                     tileStyles.value
                   }`}
                 >
-                  {formatPages(tile.done)} من {formatPages(tile.goal)}
+                  <span>{formatPages(tile.done)}</span>
+                  <span className="text-[0.82em] font-bold opacity-85 whitespace-nowrap">
+                    من {formatPages(tile.goal)}
+                  </span>
                 </div>
 
                 <div className="mt-2.5 w-full">

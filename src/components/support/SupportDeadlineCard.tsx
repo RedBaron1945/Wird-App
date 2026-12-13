@@ -103,7 +103,7 @@ export function SupportDeadlineCard({ settings, onSave }: SupportDeadlineCardPro
 
         <div className="sm:col-span-4 space-y-1.5">
           <label htmlFor="deadline-time" className="block text-xs font-semibold text-neutral-700">
-            وقت الإغلاق (بتوقيت الرياض)
+            وقت الإغلاق
           </label>
           <input
             id="deadline-time"

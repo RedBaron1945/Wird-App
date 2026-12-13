@@ -37,7 +37,7 @@ interface SearchableComboboxProps<T extends string | number> {
 /**
  * توحيد النص العربي والأرقام الشرقية/الفارسية لتسهيل البحث الفوري دون حساسية للهمزات أو التشكيل.
  */
-function normalizeArabicSearch(input: string): string {
+export function normalizeArabicSearch(input: string): string {
   return input
     .trim()
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
@@ -159,6 +159,7 @@ export function SearchableCombobox<T extends string | number>({
   }, [options, query, numericMode]);
 
   // إغلاق القائمة عند النقر أو اللمس خارجها
+  // إغلاق القائمة عند النقر أو اللمس خارجها
   // إغلاق القائمة عند الضغط خارجها
   useEffect(() => {
     if (!isOpen) return;
@@ -179,6 +180,7 @@ export function SearchableCombobox<T extends string | number>({
     };
   }, [isOpen]);
 
+  // تمرير القائمة تلقائيًا نحو العنصر المحدد عند الفتح أو التنقل بالأسهم
   // تمرير القائمة تلقائيًا نحو العنصر المحدد عند الفتح أو التنقل بالأسهم
   // تمرير القائمة حتى يظهر الخيار المحدد بلوحة المفاتيح
   useEffect(() => {

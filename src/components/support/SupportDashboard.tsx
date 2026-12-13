@@ -27,6 +27,7 @@ import { CircleEditDraft, SupportCircleModal } from './SupportCircleModal';
 import { SupportCirclesTab } from './SupportCirclesTab';
 import { SupportConfirmModal } from './SupportConfirmModal';
 import { SupportDeadlineCard } from './SupportDeadlineCard';
+import { SupportLateExceptionsCard } from './SupportLateExceptionsCard';
 import { SupportMobileNav, SupportTab } from './SupportMobileNav';
 import { SupportNotificationsTab } from './SupportNotificationsTab';
 import { SupportWirdTab } from './SupportWirdTab';
@@ -91,6 +92,7 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
 
   const [activeTab, setActiveTab] = useState<SupportTab>('accounts');
 
+  // تحميل سجلات الورد أو الإشعارات فقط عند فتح التبويب الخاص بها لتوفير القراءات
   // تحميل سجلات الورد أو الإشعارات فقط عند فتح التبويب الخاص بها لتوفير القراءات
   // تحميل البيانات عند فتح التبويب لأول مرة فقط (لتقليل القراءات من Firestore)
   useEffect(() => {
@@ -371,6 +373,12 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
                   showToast('تعذر حفظ المهلة الأسبوعية. تأكد من نشر قواعد Firestore المحدّثة.');
                 }
               }}
+            />
+            <SupportLateExceptionsCard
+              support={support}
+              students={students}
+              deadlineSettings={deadlineSettings}
+              onNotify={showToast}
             />
             <SupportWirdTab
               students={students}

@@ -1,4 +1,7 @@
 /**
+ * دوال إحصائية نقية لحساب الصفحات ونسب الإنجاز اليومي وتجميعات الأسابيع والتقويم الشهري.
+ */
+/**
  * دوال إحصائية نقية: حساب الصفحات، ونسب الإنجاز من الهدف اليومي، وتجميع الأسابيع،
  * وخلايا التقويم الشهري، وسلسلة الالتزام.
  * لا تتعامل مع React ولا Firebase: تأخذ بيانات وتُرجع نتائج، لذا يسهل فهمها واختبارها.
@@ -98,7 +101,7 @@ export function computeDayGoalPercent(
 }
 
 // يبدأ الأسبوع من يوم الأحد (index 0) لتطابق العرض العربي في السجل والتقويم
-function getWeekStartSunday(dateISO: string): Date {
+export function getWeekStartSunday(dateISO: string): Date {
   const date = parseISODate(dateISO);
   date.setDate(date.getDate() - date.getDay());
   return date;
@@ -235,6 +238,7 @@ export function getMonthCalendarCells(year: number, monthIndex: number): Calenda
   return cells;
 }
 
+// يحسب سلسلة الالتزام المتواصلة عبر أيام التسجيل (الأحد إلى الأربعاء) مع تجاوز أيام الراحة تلقائيًا
 // يحسب سلسلة الالتزام المتواصلة عبر أيام التسجيل (الأحد إلى الأربعاء) مع تجاوز أيام الراحة تلقائيًا
 /**
  * نبدأ العدّ من أمس إن لم يسجّل الطالب اليوم بعد، حتى لا تنكسر السلسلة صباحًا.

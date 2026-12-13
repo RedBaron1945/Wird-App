@@ -1,11 +1,14 @@
 /**
- * الأنواع الأساسية لتطبيق «ورد»: شكل كل البيانات المحفوظة في Firestore والمستخدمة في الواجهة.
+ * الأنواع الأساسية لتطبيق «ورد»: شكل كل البيانات المحفوظة في Firestore والمستخدمة في الواجهة،
+ * وثوابت فئات الورد الأربعة.
  * || مجموعات Firestore الرئيسية:
  * students / supervisors / users  ← ملفات الحسابات
  * circles                         ← الحلقات (اسم الحلقة + مشرفها)
  * wird_entries                    ← تسجيل يومي لكل طالب، معرّفه `${studentId}_${date}`
  * notifications / push_tokens     ← الإشعارات داخل التطبيق ورموز إشعارات الويب
  * settings                        ← إعدادات عامة (المهلة الأسبوعية، الإشعارات التلقائية)
+ * late_exceptions                 ← استثناءات التسجيل المتأخر، معرّفها `${studentId}_${date}`
+ * audit_logs                      ← سجل التدقيق لمنح الاستثناءات وإلغائها
  */
 
 /** الخانات الأربع للورد: الحفظ، الضبط، المراجعة الكبرى، المراجعة الصغرى */
@@ -78,6 +81,8 @@ export interface StudentProfile {
   disabled?: boolean;
   lastLoginAt?: string;
   target: StudentTarget;
+  pendingTarget?: StudentTarget;
+  pendingTargetEffectiveDate?: string; // YYYY-MM-DD (الأحد القادم)
   targetPolicyVersion?: string;
 }
 
@@ -120,6 +125,15 @@ export interface AppNotification {
   createdAt: string;
   readBy: string[];
   url?: string;
+}
+
+export interface PushTokenRecord {
+  userId: string;
+  role: 'student' | 'supervisor' | 'support';
+  token: string;
+  enabled: boolean;
+  updatedAt: string;
+  userAgent?: string;
 }
 
 /** حالة إشعارات الويب (Web Push) في هذا المتصفح */
@@ -190,6 +204,34 @@ export interface StudentStats {
   majorReviewPercent: number;
   minorReviewPercent: number;
   reviewPercent: number;
+}
+
+export interface LateExceptionRecord {
+  id: string; // `${studentId}_${date}`
+  studentId: string;
+  studentName: string;
+  date: string; // YYYY-MM-DD
+  grantedBy: string;
+  grantedByName: string;
+  grantedAt: string; // ISO
+  durationMinutes?: number;
+  expiresAtMs?: number; // Unix timestamp in ms
+  active: boolean;
+  reason?: string;
+}
+
+export interface AuditLogRecord {
+  id?: string;
+  action: 'grant_late_exception' | 'revoke_late_exception' | 'bulk_update_target';
+  actorId: string;
+  actorName: string;
+  actorRole: 'supervisor' | 'support';
+  targetStudentId?: string;
+  targetStudentName?: string;
+  dates?: string[];
+  durationMinutes?: number;
+  details?: string;
+  createdAt: string;
 }
 
 export const WIRD_LOGO_URL = '/assets/wird-logo-transparent.png';

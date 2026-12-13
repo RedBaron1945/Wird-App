@@ -12,7 +12,7 @@
  */
 
 const SUPPORT_UID = 'lSInGaCCBYaIs78ixqdmn7woXdu2';
-const LEGACY_SUPERVISOR_UID = 'x5ic0kd5v4ehCC2kenFMkbN4NgA2';
+const LEGACY_SUPERVISOR_UID = 'YBmWBJx8zMftVQ0CvwMvrC0y6jj2';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/firebase.messaging',

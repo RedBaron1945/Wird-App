@@ -2,7 +2,7 @@
  * أيقونة جرس الإشعارات في الشريط العلوي مع قائمة الإشعارات الفورية وتفعيل إشعارات الويب (WPN).
  */
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { Bell, BellOff, BellRing, CheckCheck, Send, X } from 'lucide-react';
+import { Bell, BellRing, CheckCheck, Send, X } from 'lucide-react';
 import { useWird } from '../../context/WirdContext';
 import { useNotifications } from '../../hooks/useNotifications';
 import { formatArabicDateTime } from '../../utils/wirdFormat';
@@ -25,9 +25,9 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
     isWpnActive,
     wpnBusy,
     wpnFeedback,
+    hasSentTestNotification,
     canSendNotifications,
     enableWpn,
-    disableWpn,
     sendTestNotification,
     markAsRead,
     markAllAsRead,
@@ -141,48 +141,38 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
             </div>
           </div>
 
+          {/* شريط حالة وتفعيل الإشعارات */}
           {/* شريط حالة وتفعيل إشعارات الويب الفورية (WPN) */}
           <div className="px-4 py-3 bg-[#F7F8FA] border-b border-neutral-200/80 space-y-2">
             {isWpnActive ? (
               <div className="flex items-center justify-between gap-2">
                 <div className="text-xs font-semibold text-emerald-800 flex items-center gap-1.5">
                   <BellRing size={14} className="shrink-0" />
-                  <span>إشعارات المتصفح (WPN) مفعّلة</span>
+                  <span>الإشعارات مفعّلة</span>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
+                {!hasSentTestNotification && (
                   <button
                     type="button"
                     onClick={sendTestNotification}
                     disabled={wpnBusy}
-                    className="min-h-[30px] px-2.5 rounded-lg bg-white border border-neutral-200 hover:bg-neutral-50 disabled:opacity-60 text-[11px] font-semibold text-[#0D1117] cursor-pointer"
+                    className="min-h-[30px] px-2.5 rounded-lg bg-white border border-neutral-200 hover:bg-neutral-50 disabled:opacity-60 text-[11px] font-semibold text-[#0D1117] cursor-pointer shrink-0 whitespace-nowrap"
                   >
-                    {wpnBusy ? 'جاري الاختبار...' : 'تجربة'}
+                    {wpnBusy ? 'جاري الإرسال...' : 'إرسال إشعار تجريبي'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={disableWpn}
-                    disabled={wpnBusy}
-                    className="min-h-[30px] px-2 rounded-lg text-[11px] font-semibold text-neutral-600 hover:text-red-700 hover:bg-red-50 flex items-center gap-1 cursor-pointer"
-                  >
-                    <BellOff size={12} />
-                    <span>إيقاف</span>
-                  </button>
-                </div>
+                )}
               </div>
             ) : wpnStatus === 'denied' ? (
               <p className="text-[11px] text-amber-900 leading-relaxed">
-                إشعارات المتصفح محظورة حاليًا. لتفعيلها، اضغط أيقونة الإعدادات بجانب رابط الموقع
-                واسمح بـ «الإشعارات».
+                الإشعارات محظورة حاليًا. لتفعيلها، اضغط أيقونة الإعدادات بجانب رابط الموقع واسمح بـ
+                «الإشعارات».
               </p>
             ) : wpnStatus === 'ios-needs-install' ? (
               <p className="text-[11px] text-neutral-600 leading-relaxed">
-                لتفعيل إشعارات الويب على iPhone/iPad، أضف تطبيق «ورد» إلى الشاشة الرئيسية أولًا ثم
-                افتحه وفعّل الإشعارات.
+                لتفعيل الإشعارات على iPhone/iPad، أضف تطبيق «ورد» إلى الشاشة الرئيسية أولًا ثم افتحه
+                وفعّل الإشعارات.
               </p>
             ) : wpnStatus === 'unsupported' ? (
-              <p className="text-[11px] text-neutral-500">
-                هذا المتصفح لا يدعم إشعارات الويب الفورية (WPN).
-              </p>
+              <p className="text-[11px] text-neutral-500">هذا المتصفح لا يدعم الإشعارات الفورية.</p>
             ) : (
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs text-neutral-600">فعّل تنبيهات الورد على جهازك</span>
@@ -193,7 +183,7 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
                   className="min-h-[34px] px-3 rounded-xl bg-[#E65300] hover:bg-[#CC4900] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
                 >
                   <BellRing size={13} />
-                  <span>{wpnBusy ? 'جاري التفعيل...' : 'تفعيل WPN'}</span>
+                  <span>{wpnBusy ? 'جاري التفعيل...' : 'تفعيل الإشعارات'}</span>
                 </button>
               </div>
             )}

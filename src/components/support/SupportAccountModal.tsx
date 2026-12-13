@@ -3,8 +3,8 @@
  */
 import { FormEvent, useEffect, useState } from 'react';
 import { Save, X } from 'lucide-react';
-import { DEFAULT_STUDENT_TARGET } from '../../data/linkedAccounts';
 import { StudentProfile, SupervisorProfile } from '../../types';
+import { getLastCircleTarget, saveLastCircleTarget } from '../../utils/circleTargetMemory';
 import { SaveStudentInput, SaveSupervisorInput } from '../../hooks/useSupportAdmin';
 
 // وضع النافذة: إضافة طالب، إضافة مشرف، أو تعديل أحدهما
@@ -44,18 +44,20 @@ export function SupportAccountModal({
   const [email, setEmail] = useState('');
   const [circle, setCircle] = useState('');
   const [title, setTitle] = useState('مشرف الحلقة');
-  const [hifzGoal, setHifzGoal] = useState(String(DEFAULT_STUDENT_TARGET.totalHifzPages));
-  const [dabtGoal, setDabtGoal] = useState(String(DEFAULT_STUDENT_TARGET.dabtPages ?? 0));
-  const [majorGoal, setMajorGoal] = useState(String(DEFAULT_STUDENT_TARGET.majorReviewPages ?? 0));
-  const [minorGoal, setMinorGoal] = useState(String(DEFAULT_STUDENT_TARGET.minorReviewPages ?? 0));
+  const [hifzGoal, setHifzGoal] = useState('0');
+  const [dabtGoal, setDabtGoal] = useState('0');
+  const [majorGoal, setMajorGoal] = useState('0');
+  const [minorGoal, setMinorGoal] = useState('0');
+  const [targetEditedManually, setTargetEditedManually] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // تعبئة النموذج حسب وضع النافذة عند فتحها
   useEffect(() => {
     if (!mode) return;
     setError(null);
+    setTargetEditedManually(false);
     if (mode.kind === 'edit-student') {
-      const target = mode.student.target;
+      const target = mode.student.pendingTarget ?? mode.student.target;
       setUid(mode.student.id);
       setName(mode.student.name);
       setEmail(mode.student.email);
@@ -65,14 +67,16 @@ export function SupportAccountModal({
       setMajorGoal(String(target.majorReviewPages ?? 0));
       setMinorGoal(String(target.minorReviewPages ?? 0));
     } else if (mode.kind === 'create-student') {
+      const initialCircle = circleOptions[0] || '';
+      const lastTarget = getLastCircleTarget(initialCircle);
       setUid('');
       setName('');
       setEmail('');
-      setCircle(circleOptions[0] || '');
-      setHifzGoal(String(DEFAULT_STUDENT_TARGET.totalHifzPages));
-      setDabtGoal(String(DEFAULT_STUDENT_TARGET.dabtPages ?? 0));
-      setMajorGoal(String(DEFAULT_STUDENT_TARGET.majorReviewPages ?? 0));
-      setMinorGoal(String(DEFAULT_STUDENT_TARGET.minorReviewPages ?? 0));
+      setCircle(initialCircle);
+      setHifzGoal(String(lastTarget.totalHifzPages ?? 0));
+      setDabtGoal(String(lastTarget.dabtPages ?? 0));
+      setMajorGoal(String(lastTarget.majorReviewPages ?? 0));
+      setMinorGoal(String(lastTarget.minorReviewPages ?? 0));
     } else if (mode.kind === 'edit-supervisor') {
       setUid(mode.supervisor.id);
       setName(mode.supervisor.name);
@@ -87,6 +91,16 @@ export function SupportAccountModal({
       setCircle(circleOptions[0] || '');
     }
   }, [mode, circleOptions]);
+
+  // عند تغيير الحلقة أثناء إضافة طالب جديد (وقبل تعديل الأهداف يدوياً) يُعبّأ بآخر هدف مستخدم في تلك الحلقة
+  useEffect(() => {
+    if (!mode || mode.kind !== 'create-student' || targetEditedManually) return;
+    const lastTarget = getLastCircleTarget(circle);
+    setHifzGoal(String(lastTarget.totalHifzPages ?? 0));
+    setDabtGoal(String(lastTarget.dabtPages ?? 0));
+    setMajorGoal(String(lastTarget.majorReviewPages ?? 0));
+    setMinorGoal(String(lastTarget.minorReviewPages ?? 0));
+  }, [circle, mode, targetEditedManually]);
 
   if (!mode) return null;
 
@@ -124,20 +138,22 @@ export function SupportAccountModal({
         const dabtPages = parsePositiveNum(dabtGoal, 0);
         const majorReviewPages = parsePositiveNum(majorGoal, 0);
         const minorReviewPages = parsePositiveNum(minorGoal, 0);
+        const nextTarget = {
+          totalHifzPages,
+          dabtPages,
+          majorReviewPages,
+          minorReviewPages,
+          totalReviewPages:
+            Math.round((dabtPages + majorReviewPages + minorReviewPages) * 100) / 100,
+        };
         await onSaveStudent({
           uid: cleanUid,
           name: cleanName,
           email: email.trim(),
           circle: circle.trim(),
-          target: {
-            totalHifzPages,
-            dabtPages,
-            majorReviewPages,
-            minorReviewPages,
-            totalReviewPages:
-              Math.round((dabtPages + majorReviewPages + minorReviewPages) * 100) / 100,
-          },
+          target: nextTarget,
         });
+        saveLastCircleTarget(circle.trim(), nextTarget);
       } else {
         await onSaveSupervisor({
           uid: cleanUid,
@@ -313,7 +329,10 @@ export function SupportAccountModal({
                       min="0"
                       step="0.5"
                       value={field.val}
-                      onChange={(e) => field.set(e.target.value)}
+                      onChange={(e) => {
+                        setTargetEditedManually(true);
+                        field.set(e.target.value);
+                      }}
                       className="w-full min-h-[40px] px-2.5 rounded-xl border border-neutral-200 bg-white focus:border-[#0D1117] outline-none text-sm tabular-nums"
                     />
                   </div>

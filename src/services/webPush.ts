@@ -81,8 +81,7 @@ async function waitForActiveWorker(
   return registration;
 }
 
-// يسجّل Service Worker الإشعارات ويرجعه (أو null إن لم يكن مدعومًا)
-async function registerPushServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+export async function registerPushServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
     return null;
   }
@@ -188,7 +187,7 @@ export async function subscribeToWebPush(): Promise<WpnSubscribeResult> {
       status: 'unsupported',
       token: null,
       fcmReady: false,
-      message: 'هذا المتصفح لا يدعم إشعارات الويب الفورية (WPN).',
+      message: 'هذا المتصفح لا يدعم الإشعارات الفورية.',
     };
   }
 
@@ -208,7 +207,7 @@ export async function subscribeToWebPush(): Promise<WpnSubscribeResult> {
         token: null,
         fcmReady: false,
         message:
-          'المتصفح يمنع طلب إذن الإشعارات داخل نافذة المعاينة المدمجة. افتح التطبيق في تبويب مستقل ثم اضغط «تفعيل WPN».',
+          'المتصفح يمنع طلب إذن الإشعارات داخل نافذة المعاينة المدمجة. افتح التطبيق في تبويب مستقل ثم اضغط «تفعيل الإشعارات».',
       };
     }
     return {
@@ -257,7 +256,7 @@ export async function subscribeToWebPush(): Promise<WpnSubscribeResult> {
       token: token || null,
       fcmReady: Boolean(token),
       message: token
-        ? 'تم تفعيل إشعارات الويب الفورية (WPN) وربط الجهاز بنجاح لاستقبال التنبيهات حتى عند إغلاق التطبيق.'
+        ? 'تم تفعيل الإشعارات وربط الجهاز بنجاح لاستقبال التنبيهات حتى عند إغلاق التطبيق.'
         : 'تم منح إذن الإشعارات، ولكن تعذر استخراج رمز الجهاز حاليًا.',
     };
   } catch {

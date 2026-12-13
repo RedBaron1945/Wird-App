@@ -196,7 +196,7 @@ export function SupportNotificationsTab({
             <div>
               <h2 className="font-display text-lg font-bold text-[#0D1117]">إرسال إشعار مخصص</h2>
               <p className="text-xs text-neutral-500 mt-0.5">
-                يصل فورًا لأيقونة الجرس وإشعارات المتصفح (WPN) للجهة المستهدفة
+                يصل فورًا لأيقونة الجرس وإشعارات المتصفح للجهة المستهدفة
               </p>
             </div>
 
@@ -411,7 +411,7 @@ export function SupportNotificationsTab({
                   htmlFor="auto-daily-time"
                   className="block text-xs font-semibold text-neutral-700"
                 >
-                  وقت الإرسال اليومي (توقيت الرياض)
+                  وقت الإرسال اليومي
                 </label>
                 <input
                   id="auto-daily-time"

@@ -1,4 +1,7 @@
 /**
+ * دوال نقية لتنسيق التواريخ العربية والأرقام ونطاقات السور والآيات في تطبيق ورد.
+ */
+/**
  * دوال نقية (Pure functions) للتنسيق: التواريخ بالعربية، وصيغ الأعداد العربية، ونطاقات السور والآيات.
  * || التواريخ في التطبيق كلها نصوص بصيغة "YYYY-MM-DD" بالتوقيت المحلي،
  * لأنها سهلة المقارنة كنصوص ('2026-01-02' < '2026-01-10') وسهلة الحفظ.
@@ -66,6 +69,41 @@ export function formatUnloggedDaysArabic(count: number): string {
   if (n === 2) return 'يومان لم يُسجَّلا';
   if (n >= 3 && n <= 10) return `${n} أيام لم تُسجَّل`;
   return `${n} يومًا لم تُسجَّل`;
+}
+
+// صياغة عربية سليمة لعدد الطلاب (طالب واحد، طالبان/طالبين، 3 طلاب، 54 طالباً)
+export function formatArabicStudents(count: number, caseForm: 'nom' | 'gen' = 'nom'): string {
+  const n = Math.max(0, Math.floor(count));
+  if (n === 0) return '0 طلاب';
+  if (n === 1) return 'طالب واحد';
+  if (n === 2) return caseForm === 'gen' ? 'طالبين' : 'طالبان';
+  if (n <= 10) return `${n} طلاب`;
+  return `${n} طالباً`;
+}
+
+// تقريب الصفحات لمنزلة عشرية واحدة لعرض موجز وموحّد في لوحة المشرف
+export function formatPagesOneDecimal(num: number): string {
+  const rounded = Math.round(num * 10) / 10;
+  return String(rounded);
+}
+
+// حساب الفرق بالأيام بين تاريخين بصيغة YYYY-MM-DD
+export function diffDaysISO(fromDateISO: string, toDateISO: string): number {
+  const [y1, m1, d1] = fromDateISO.split('-').map(Number);
+  const [y2, m2, d2] = toDateISO.split('-').map(Number);
+  if (!y1 || !y2) return 0;
+  const t1 = Date.UTC(y1, (m1 || 1) - 1, d1 || 1);
+  const t2 = Date.UTC(y2, (m2 || 1) - 1, d2 || 1);
+  return Math.max(0, Math.round((t2 - t1) / 86400000));
+}
+
+export function formatDaysAgoArabic(days: number): string {
+  const n = Math.max(0, Math.floor(days));
+  if (n === 0) return 'اليوم';
+  if (n === 1) return 'قبل يوم واحد';
+  if (n === 2) return 'قبل يومين';
+  if (n <= 10) return `قبل ${n} أيام`;
+  return `قبل ${n} يوماً`;
 }
 
 // يعرض نطاق السورة والآيات (أو النطاقات المتعددة) أولًا إن وجد، وإلا يعرض الملاحظة النصية إن وُجدت

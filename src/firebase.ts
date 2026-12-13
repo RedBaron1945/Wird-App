@@ -6,7 +6,7 @@ import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { initializeFirestore } from 'firebase/firestore';
 
-const firebaseConfig = {
+export const firebaseConfig = {
   apiKey: 'AIzaSyDoo702wf6BcdpznrY7TBZascFoPsH5lh4',
   authDomain: 'wird-app-6e2d2.firebaseapp.com',
   projectId: 'wird-app-6e2d2',

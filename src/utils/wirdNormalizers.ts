@@ -1,4 +1,8 @@
 /**
+ * دوال تطبيع نقية لتحويل مستندات Firestore الخام إلى نماذج بيانات موحّدة للتطبيق.
+ * تضمن تعبئة القيم الافتراضية الآمنة عند غياب أي حقل في قاعدة البيانات.
+ */
+/**
  * دوال «التطبيع» (Normalization): تحويل مستندات Firestore الخام إلى أنواع التطبيق.
  * || لماذا؟ البيانات في Firestore قد تكون ناقصة أو بشكل قديم، فهذه الدوال تضمن
  * أن لكل حقل قيمة صحيحة (قيمة افتراضية آمنة عند غيابه) قبل وصوله للواجهة.
@@ -95,6 +99,46 @@ export function normalizeStudentDoc(
         ? Math.max(0, data.totalReviewPages)
         : DEFAULT_STUDENT_TARGET.totalReviewPages;
 
+  const currentTarget = {
+    totalHifzPages,
+    ...(dabtPages !== undefined ? { dabtPages } : {}),
+    ...(majorReviewPages !== undefined ? { majorReviewPages } : {}),
+    ...(minorReviewPages !== undefined ? { minorReviewPages } : {}),
+    totalReviewPages,
+  };
+
+  const rawPending =
+    data.pendingTarget && typeof data.pendingTarget === 'object'
+      ? (data.pendingTarget as Record<string, unknown>)
+      : null;
+  const pendingEffectiveDate = pickNonEmptyString(data.pendingTargetEffectiveDate);
+
+  let pendingTarget: StudentProfile['pendingTarget'];
+  let pendingTargetEffectiveDate: string | undefined;
+
+  if (rawPending && pendingEffectiveDate) {
+    const pHifz =
+      typeof rawPending.totalHifzPages === 'number' ? Math.max(0, rawPending.totalHifzPages) : 0;
+    const pDabt = typeof rawPending.dabtPages === 'number' ? Math.max(0, rawPending.dabtPages) : 0;
+    const pMajor =
+      typeof rawPending.majorReviewPages === 'number'
+        ? Math.max(0, rawPending.majorReviewPages)
+        : 0;
+    const pMinor =
+      typeof rawPending.minorReviewPages === 'number'
+        ? Math.max(0, rawPending.minorReviewPages)
+        : 0;
+    const pReview = Math.round((pDabt + pMajor + pMinor) * 100) / 100;
+    pendingTarget = {
+      totalHifzPages: pHifz,
+      dabtPages: pDabt,
+      majorReviewPages: pMajor,
+      minorReviewPages: pMinor,
+      totalReviewPages: pReview,
+    };
+    pendingTargetEffectiveDate = pendingEffectiveDate;
+  }
+
   return {
     id,
     name: resolvedName,
@@ -102,13 +146,10 @@ export function normalizeStudentDoc(
     circle: pickNonEmptyString(data.circle) ?? linked?.circle ?? '',
     disabled: Boolean(data.disabled),
     lastLoginAt: pickNonEmptyString(data.lastLoginAt),
-    target: {
-      totalHifzPages,
-      ...(dabtPages !== undefined ? { dabtPages } : {}),
-      ...(majorReviewPages !== undefined ? { majorReviewPages } : {}),
-      ...(minorReviewPages !== undefined ? { minorReviewPages } : {}),
-      totalReviewPages,
-    },
+    target: currentTarget,
+    ...(pendingTarget && pendingTargetEffectiveDate
+      ? { pendingTarget, pendingTargetEffectiveDate }
+      : {}),
     targetPolicyVersion: policyVersion,
   };
 }
