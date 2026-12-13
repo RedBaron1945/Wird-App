@@ -15,6 +15,7 @@ import {
 import { useWird } from '../../context/WirdContext';
 import { useSupportAdmin } from '../../hooks/useSupportAdmin';
 import { useSupportSettingsAndNotifs } from '../../hooks/useSupportSettingsAndNotifs';
+import { formatPushDeliveryMessage } from '../../services/webPush';
 import { AppFooter } from '../common/AppFooter';
 import { DashboardHeader } from '../common/DashboardHeader';
 import { FirestoreRulesBanner } from '../common/FirestoreRulesBanner';
@@ -92,7 +93,6 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
 
   const [activeTab, setActiveTab] = useState<SupportTab>('accounts');
 
-  // تحميل سجلات الورد أو الإشعارات فقط عند فتح التبويب الخاص بها لتوفير القراءات
   // تحميل سجلات الورد أو الإشعارات فقط عند فتح التبويب الخاص بها لتوفير القراءات
   // تحميل البيانات عند فتح التبويب لأول مرة فقط (لتقليل القراءات من Firestore)
   useEffect(() => {
@@ -407,8 +407,8 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
             autoSettings={autoNotificationSettings}
             onSendCustom={async (input) => {
               try {
-                await sendCustomNotification(input);
-                showToast('تم إرسال الإشعار المخصص بنجاح.');
+                const pushRes = await sendCustomNotification(input);
+                showToast(formatPushDeliveryMessage(pushRes));
               } catch (err) {
                 showToast(err instanceof Error ? err.message : 'تعذر إرسال الإشعار.');
               }
@@ -431,13 +431,27 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
             }}
             onTriggerMissingReminderNow={async (config) => {
               try {
-                const count = await sendMissingWirdReminderNow(config);
-                showToast(
-                  count > 0
-                    ? `تم إرسال التذكير الآن إلى ${count} طالب لم يسجلوا ورد اليوم.`
-                    : 'جميع الطلاب النشطين سجلوا ورد اليوم بالفعل.',
-                );
-                return count;
+                const res = await sendMissingWirdReminderNow(config);
+                if (res.count === 0) {
+                  showToast('جميع الطلاب النشطين سجلوا ورد اليوم بالفعل.');
+                } else if (res.pushSent > 0) {
+                  showToast(
+                    `تم إرسال التذكير إلى ${res.count} طالب (وصل إشعار الهاتف إلى ${res.pushSent} جهاز).`,
+                  );
+                } else if (res.pushError === 'WORKER_URL_MISSING') {
+                  showToast(
+                    `تم حفظ التذكير داخل المنصة لـ ${res.count} طالب، لكن إشعارات الهاتف متوقفة لعدم ضبط رابط Worker (VITE_PUSH_WORKER_URL).`,
+                  );
+                } else if (res.pushError) {
+                  showToast(
+                    `تم حفظ التذكير داخل المنصة لـ ${res.count} طالب، لكن تعذر إرسال إشعار الهاتف (${res.pushError}).`,
+                  );
+                } else {
+                  showToast(
+                    `تم حفظ التذكير داخل المنصة لـ ${res.count} طالب، ولم يُعثر على أجهزة مفعّلة لإشعارات الهاتف.`,
+                  );
+                }
+                return res.count;
               } catch {
                 showToast('تعذر إرسال التذكير الآن.');
                 return 0;

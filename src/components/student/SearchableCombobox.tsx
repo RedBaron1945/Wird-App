@@ -159,7 +159,6 @@ export function SearchableCombobox<T extends string | number>({
   }, [options, query, numericMode]);
 
   // إغلاق القائمة عند النقر أو اللمس خارجها
-  // إغلاق القائمة عند النقر أو اللمس خارجها
   // إغلاق القائمة عند الضغط خارجها
   useEffect(() => {
     if (!isOpen) return;
@@ -180,7 +179,6 @@ export function SearchableCombobox<T extends string | number>({
     };
   }, [isOpen]);
 
-  // تمرير القائمة تلقائيًا نحو العنصر المحدد عند الفتح أو التنقل بالأسهم
   // تمرير القائمة تلقائيًا نحو العنصر المحدد عند الفتح أو التنقل بالأسهم
   // تمرير القائمة حتى يظهر الخيار المحدد بلوحة المفاتيح
   useEffect(() => {

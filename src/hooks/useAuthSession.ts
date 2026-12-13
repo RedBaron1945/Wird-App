@@ -33,6 +33,8 @@ export interface LoginResult {
 // الرسالة التي تظهر لصاحب الحساب المعطَّل بعد إخراجه تلقائيًا
 const DISABLED_ACCOUNT_MESSAGE =
   'تم تعطيل هذا الحساب مؤقتًا من قِبل الدعم الفني. يرجى التواصل مع الإدارة.';
+const REMOVED_ACCOUNT_MESSAGE = 'تم حذف هذا الحساب نهائيًا ولم يعد مرتبطًا بالتطبيق.';
+const DEPRECATED_SUPERVISOR_UID = 'x5ic0kd5v4ehCC2kenFMkbN4NgA2';
 
 // نحفظ هنا من سجّلنا له «آخر دخول» في هذه الجلسة حتى لا نكرر الكتابة في Firestore
 const recordedLoginSessionUids = new Set<string>();
@@ -218,9 +220,27 @@ async function resolveLinkedAccountUser(uid: string, email: string): Promise<Aut
  */
 async function resolveAuthUserFromFirestore(
   fbUser: FirebaseUser,
-): Promise<{ user: AuthUser; disabled: boolean }> {
+): Promise<{ user: AuthUser; disabled: boolean; notice?: string }> {
   const uid = fbUser.uid;
   const email = (fbUser.email || '').toLowerCase();
+
+  if (uid === DEPRECATED_SUPERVISOR_UID) {
+    return {
+      user: {
+        role: 'supervisor',
+        profile: {
+          id: uid,
+          name: '',
+          email,
+          title: '',
+          circle: '',
+          disabled: true,
+        },
+      },
+      disabled: true,
+      notice: REMOVED_ACCOUNT_MESSAGE,
+    };
+  }
 
   const linkedUser = await resolveLinkedAccountUser(uid, email);
   if (linkedUser) {
@@ -303,11 +323,11 @@ export function useAuthSession() {
       }
 
       try {
-        const { user, disabled } = await resolveAuthUserFromFirestore(fbUser);
+        const { user, disabled, notice } = await resolveAuthUserFromFirestore(fbUser);
         if (disabled) {
           await signOut(auth);
           setCurrentUser(null);
-          setAuthNotice(DISABLED_ACCOUNT_MESSAGE);
+          setAuthNotice(notice ?? DISABLED_ACCOUNT_MESSAGE);
           return;
         }
         setAuthNotice(null);
@@ -337,11 +357,11 @@ export function useAuthSession() {
 
       try {
         const credential = await signInWithEmailAndPassword(auth, email, password);
-        const { user, disabled } = await resolveAuthUserFromFirestore(credential.user);
+        const { user, disabled, notice } = await resolveAuthUserFromFirestore(credential.user);
         if (disabled) {
           await signOut(auth);
           setCurrentUser(null);
-          return { ok: false, error: DISABLED_ACCOUNT_MESSAGE };
+          return { ok: false, error: notice ?? DISABLED_ACCOUNT_MESSAGE };
         }
         setAuthNotice(null);
         setCurrentUser(user);

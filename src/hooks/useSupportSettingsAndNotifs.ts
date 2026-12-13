@@ -21,7 +21,7 @@ import {
 } from 'firebase/firestore';
 import { SUPPORT_UID } from '../data/linkedAccounts';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { triggerWorkerWebPush } from '../services/webPush';
+import { triggerWorkerWebPush, WorkerPushResult } from '../services/webPush';
 import {
   AppNotification,
   AutoNotificationSettings,
@@ -212,7 +212,11 @@ export function useSupportSettingsAndNotifs(students: StudentProfile[], senderNa
   }, []);
 
   const sendCustomNotification = useCallback(
-    async (input: { title: string; body: string; recipientId: string }) => {
+    async (input: {
+      title: string;
+      body: string;
+      recipientId: string;
+    }): Promise<WorkerPushResult> => {
       const cleanTitle = input.title.trim().slice(0, 100);
       const cleanBody = input.body.trim().slice(0, 400);
       const cleanRecipient = input.recipientId.trim() || 'role:student';
@@ -237,7 +241,7 @@ export function useSupportSettingsAndNotifs(students: StudentProfile[], senderNa
         const ref = await addDoc(collection(db, 'notifications'), docData);
         setAllNotifications((prev) => [{ id: ref.id, ...docData }, ...prev]);
 
-        void triggerWorkerWebPush({
+        return await triggerWorkerWebPush({
           title: cleanTitle,
           body: cleanBody,
           recipientId: cleanRecipient,
@@ -278,10 +282,14 @@ export function useSupportSettingsAndNotifs(students: StudentProfile[], senderNa
       );
 
       const missingStudents = students.filter((stu) => !stu.disabled && !loggedToday.has(stu.id));
-      if (missingStudents.length === 0) return 0;
+      if (missingStudents.length === 0) {
+        return { count: 0, pushSent: 0, pushError: undefined as string | undefined };
+      }
 
       const cleanTitle = config.title.trim().slice(0, 100) || 'تذكير بالورد القرآني';
       const createdItems: AppNotification[] = [];
+      let pushSent = 0;
+      let lastPushError: string | undefined;
 
       for (const stu of missingStudents) {
         const personalizedBody = config.bodyTemplate
@@ -302,17 +310,25 @@ export function useSupportSettingsAndNotifs(students: StudentProfile[], senderNa
         const ref = await addDoc(collection(db, 'notifications'), docData);
         createdItems.push({ id: ref.id, ...docData });
 
-        void triggerWorkerWebPush({
+        const pushRes = await triggerWorkerWebPush({
           title: cleanTitle,
           body: personalizedBody,
           recipientId: stu.id,
           url: '/',
           tag: `notif-${ref.id}`,
         });
+        pushSent += pushRes.sent;
+        if (!pushRes.ok && pushRes.error && !lastPushError) {
+          lastPushError = pushRes.error;
+        }
       }
 
       setAllNotifications((prev) => [...createdItems, ...prev]);
-      return missingStudents.length;
+      return {
+        count: missingStudents.length,
+        pushSent,
+        pushError: lastPushError,
+      };
     },
     [students, deadlineSettings.timeZone],
   );

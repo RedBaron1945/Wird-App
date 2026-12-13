@@ -21,7 +21,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import {
-  PREVIOUS_SUPERVISOR_UID,
+  LINKED_SUPERVISORS,
   SUPERVISOR_UID,
   SUPPORT_UID,
   TAKWEEN_NASEEM_CIRCLE,
@@ -51,6 +51,7 @@ import { WirdEntryPayload } from './useFirestoreSync';
 
 // عدد سجلات الورد التي تُحمَّل في كل دفعة بلوحة الدعم الفني
 const SUPPORT_ENTRIES_PAGE_SIZE = 30;
+const DEPRECATED_SUPERVISOR_UID = 'x5ic0kd5v4ehCC2kenFMkbN4NgA2';
 
 // بيانات نموذج إضافة/تعديل طالب
 export interface SaveStudentInput {
@@ -143,20 +144,6 @@ export function useSupportAdmin() {
           normalizeCircleDoc(d.id, d.data() as Record<string, unknown>),
         );
 
-        // نقل الحلقات المرتبطة بمعرّف المشرف السابق إلى المعرّف الجديد (مرة واحدة)
-        for (const circle of loadedCircles) {
-          if (circle.supervisorId === PREVIOUS_SUPERVISOR_UID) {
-            circle.supervisorId = SUPERVISOR_UID;
-            void setDoc(
-              doc(db, 'circles', circle.id),
-              { supervisorId: SUPERVISOR_UID },
-              { merge: true },
-            ).catch((err) =>
-              handleFirestoreError(err, OperationType.UPDATE, `circles/${circle.id}`),
-            );
-          }
-        }
-
         const newlySeeded = await seedMissingLinkedStudentsOnce({
           role: 'support',
           existingStudentIds: new Set(loadedStudents.map((s) => s.id)),
@@ -177,7 +164,61 @@ export function useSupportAdmin() {
           }
         }
 
-        const mergedCircles = [...loadedCircles];
+        const loadedSupervisors = supSnap.docs.map((d) =>
+          normalizeSupervisorDoc(d.id, d.data() as Record<string, unknown>),
+        );
+
+        const hasOldSupervisor = loadedSupervisors.some((s) => s.id === DEPRECATED_SUPERVISOR_UID);
+        const hasNewSupervisor = loadedSupervisors.some((s) => s.id === SUPERVISOR_UID);
+        const circlesToMigrate = loadedCircles.filter(
+          (c) =>
+            c.supervisorId === DEPRECATED_SUPERVISOR_UID ||
+            (c.name.trim() === TAKWEEN_NASEEM_CIRCLE && !c.supervisorId),
+        );
+
+        if (hasOldSupervisor || circlesToMigrate.length > 0 || !hasNewSupervisor) {
+          const cleanupBatch = writeBatch(db);
+          cleanupBatch.delete(doc(db, 'supervisors', DEPRECATED_SUPERVISOR_UID));
+          cleanupBatch.delete(doc(db, 'users', DEPRECATED_SUPERVISOR_UID));
+          cleanupBatch.delete(doc(db, 'push_tokens', DEPRECATED_SUPERVISOR_UID));
+
+          if (!hasNewSupervisor) {
+            const linkedSup = LINKED_SUPERVISORS[SUPERVISOR_UID];
+            const supPayload = {
+              id: SUPERVISOR_UID,
+              name: linkedSup.name,
+              email: linkedSup.email,
+              title: linkedSup.title,
+              circle: linkedSup.circle ?? TAKWEEN_NASEEM_CIRCLE,
+              role: 'supervisor',
+            };
+            cleanupBatch.set(doc(db, 'supervisors', SUPERVISOR_UID), supPayload, { merge: true });
+            cleanupBatch.set(doc(db, 'users', SUPERVISOR_UID), supPayload, {
+              merge: true,
+            });
+          }
+
+          for (const circle of circlesToMigrate) {
+            cleanupBatch.set(
+              doc(db, 'circles', circle.id),
+              { supervisorId: SUPERVISOR_UID },
+              { merge: true },
+            );
+          }
+
+          try {
+            await cleanupBatch.commit();
+          } catch {
+            // تجاهل إذا كانت القواعد تمنع التحديث حاليًا
+          }
+        }
+
+        const mergedCircles = loadedCircles.map((c) =>
+          c.supervisorId === DEPRECATED_SUPERVISOR_UID ||
+          (c.name.trim() === TAKWEEN_NASEEM_CIRCLE && !c.supervisorId)
+            ? { ...c, supervisorId: SUPERVISOR_UID }
+            : c,
+        );
         if (
           newlySeeded.length > 0 &&
           !mergedCircles.some((c) => c.name.trim() === TAKWEEN_NASEEM_CIRCLE)
@@ -190,14 +231,17 @@ export function useSupportAdmin() {
           });
         }
 
+        const cleanedSupervisors = loadedSupervisors.filter(
+          (s) => s.id !== DEPRECATED_SUPERVISOR_UID,
+        );
+        if (!cleanedSupervisors.some((s) => s.id === SUPERVISOR_UID)) {
+          cleanedSupervisors.push({ ...LINKED_SUPERVISORS[SUPERVISOR_UID] });
+        }
+
         setStudents(
           Array.from(mergedStudentsMap.values()).sort((a, b) => a.name.localeCompare(b.name, 'ar')),
         );
-        setSupervisors(
-          supSnap.docs
-            .map((d) => normalizeSupervisorDoc(d.id, d.data() as Record<string, unknown>))
-            .sort((a, b) => a.name.localeCompare(b.name, 'ar')),
-        );
+        setSupervisors(cleanedSupervisors.sort((a, b) => a.name.localeCompare(b.name, 'ar')));
         setCircles(mergedCircles.sort((a, b) => a.name.localeCompare(b.name, 'ar')));
         setLoading(false);
       })
@@ -464,6 +508,10 @@ export function useSupportAdmin() {
       const batch = writeBatch(db);
       batch.set(doc(db, col, cleanUid), { disabled }, { merge: true });
       batch.set(doc(db, 'users', cleanUid), { disabled }, { merge: true });
+      // الحساب المعطَّل لا تصله إشعارات الهاتف؛ وعند إعادة تفعيله يُعاد ربط جهازه تلقائيًا عند دخوله
+      if (disabled) {
+        batch.set(doc(db, 'push_tokens', cleanUid), { enabled: false }, { merge: true });
+      }
 
       try {
         await batch.commit();
@@ -492,6 +540,7 @@ export function useSupportAdmin() {
       const baseBatch = writeBatch(db);
       baseBatch.delete(doc(db, col, cleanUid));
       baseBatch.delete(doc(db, 'users', cleanUid));
+      baseBatch.delete(doc(db, 'push_tokens', cleanUid));
 
       if (role === 'supervisor') {
         for (const circle of circles) {

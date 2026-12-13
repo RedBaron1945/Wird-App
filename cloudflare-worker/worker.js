@@ -12,7 +12,7 @@
  */
 
 const SUPPORT_UID = 'lSInGaCCBYaIs78ixqdmn7woXdu2';
-const LEGACY_SUPERVISOR_UID = 'YBmWBJx8zMftVQ0CvwMvrC0y6jj2';
+const SUPERVISOR_UID = 'YBmWBJx8zMftVQ0CvwMvrC0y6jj2';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/firebase.messaging',
@@ -92,7 +92,9 @@ async function getGoogleAccessToken(env) {
   });
 
   if (!res.ok) {
-    throw new Error(`Google OAuth failed (${res.status})`);
+    // نُرفق سبب Google المختصر (مثل invalid_grant) لتسهيل معرفة خطأ مفتاح Service Account
+    const reason = (await res.text().catch(() => '')).slice(0, 160);
+    throw new Error(`Google OAuth failed (${res.status}) ${reason}`.trim());
   }
 
   const data = await res.json();
@@ -407,7 +409,7 @@ async function verifyFirebaseIdToken(env, idToken) {
 }
 
 async function isAuthorizedSender(projectId, accessToken, uid) {
-  if (uid === SUPPORT_UID || uid === LEGACY_SUPERVISOR_UID) return true;
+  if (uid === SUPPORT_UID || uid === SUPERVISOR_UID) return true;
   const supDoc = await getFirestoreDoc(
     projectId,
     accessToken,
@@ -460,6 +462,7 @@ function hasAnyCompletedCategory(entry) {
   if (!entry) return false;
   return Boolean(
     (entry.hifz && entry.hifz.completed === true) ||
+      (entry.dabt && entry.dabt.completed === true) ||
       (entry.dhabt && entry.dhabt.completed === true) ||
       (entry.majorReview && entry.majorReview.completed === true) ||
       (entry.minorReview && entry.minorReview.completed === true)
@@ -616,19 +619,35 @@ export default {
 
     const url = new URL(request.url);
 
-    // نقطة فحص سريعة للتأكد من أن Cloudflare Worker يعمل ومتصل
+    // نقطة فحص سريعة للتأكد من أن Cloudflare Worker يعمل ومتصل.
+    // مع ?deep=1 يجرّب أيضًا الحصول على صلاحية Google (يكشف خطأ مفتاح Service Account)،
+    // ويخبر هل نطاق الموقع الذي يطلب الفحص مسموح في ALLOWED_ORIGINS
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
+      const origin = (request.headers.get('Origin') || '').replace(/\/+$/, '');
+      const missing = [
+        'FIREBASE_PROJECT_ID',
+        'FIREBASE_WEB_API_KEY',
+        'FIREBASE_CLIENT_EMAIL',
+        'FIREBASE_PRIVATE_KEY',
+      ].filter((name) => !env[name]);
+      let oauth = null;
+      if (url.searchParams.get('deep') === '1' && missing.length === 0) {
+        try {
+          await getGoogleAccessToken(env);
+          oauth = { ok: true };
+        } catch (err) {
+          oauth = { ok: false, error: err instanceof Error ? err.message : 'OAuth error' };
+        }
+      }
       return new Response(
         JSON.stringify({
           ok: true,
           service: 'wird-push-worker',
           projectId: env.FIREBASE_PROJECT_ID || '',
-          configured: Boolean(
-            env.FIREBASE_PROJECT_ID &&
-              env.FIREBASE_WEB_API_KEY &&
-              env.FIREBASE_CLIENT_EMAIL &&
-              env.FIREBASE_PRIVATE_KEY
-          ),
+          configured: missing.length === 0,
+          missing,
+          originAllowed: origin ? Boolean(corsHeaders['Access-Control-Allow-Origin']) : null,
+          ...(oauth ? { oauth } : {}),
         }),
         {
           status: 200,
@@ -780,7 +799,9 @@ export default {
       targetDocs = tokenDocs.filter((doc) => {
         if (extractUserTokens(doc).length === 0) return false;
         const targetUid = doc.userId || doc.id;
-        if (targetUid === senderUid) return false;
+        if (targetUid === senderUid && !(recipientId === 'all' && senderUid === SUPPORT_UID)) {
+          return false;
+        }
         if (circleMemberUids) return circleMemberUids.has(targetUid);
         return (
           recipientId === 'all' ||

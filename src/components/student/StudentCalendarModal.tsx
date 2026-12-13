@@ -45,7 +45,6 @@ export function StudentCalendarModal({
   onSelectDay,
 }: StudentCalendarModalProps) {
   // إيقاف تمرير الصفحة خلف النافذة طالما التقويم مفتوح
-  // إيقاف تمرير الصفحة خلف النافذة طالما التقويم مفتوح
   // منع تمرير الصفحة الخلفية أثناء فتح النافذة، وإرجاعه عند الإغلاق
   useEffect(() => {
     if (!isOpen) return;

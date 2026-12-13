@@ -2,13 +2,38 @@
  * أيقونة جرس الإشعارات في الشريط العلوي مع قائمة الإشعارات الفورية وتفعيل إشعارات الويب (WPN).
  */
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { Bell, BellRing, CheckCheck, Send, X } from 'lucide-react';
+import { AlertTriangle, Bell, BellRing, CheckCheck, Send, X } from 'lucide-react';
 import { useWird } from '../../context/WirdContext';
 import { useNotifications } from '../../hooks/useNotifications';
+import { formatPushDeliveryMessage } from '../../services/webPush';
 import { formatArabicDateTime } from '../../utils/wirdFormat';
+import { PushActivationModal, PushRecipientCandidate } from './PushActivationModal';
+
+// إخفاء بطاقة «فعّل إشعارات هاتفك» لمدة 3 أيام عند الضغط على «لاحقًا»
+const PUSH_PROMPT_SNOOZE_KEY = 'wird_push_prompt_snooze_until_v1';
+const PUSH_PROMPT_SNOOZE_MS = 3 * 24 * 60 * 60 * 1000;
+
+function isPushPromptSnoozed(uid: string): boolean {
+  try {
+    return Number(localStorage.getItem(`${PUSH_PROMPT_SNOOZE_KEY}:${uid}`) || 0) > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function snoozePushPrompt(uid: string): void {
+  try {
+    localStorage.setItem(
+      `${PUSH_PROMPT_SNOOZE_KEY}:${uid}`,
+      String(Date.now() + PUSH_PROMPT_SNOOZE_MS),
+    );
+  } catch {
+    // تجاهل تعذر الكتابة في التخزين المحلي
+  }
+}
 
 interface NotificationBellProps {
-  recipients?: { id: string; name: string }[];
+  recipients?: { id: string; name: string; circle?: string; disabled?: boolean }[];
 }
 
 // جرس الإشعارات: قائمة الإشعارات، تفعيل إشعارات الجوال، ونموذج الإرسال للمشرف
@@ -23,6 +48,8 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
     loadMoreNotifications,
     wpnStatus,
     isWpnActive,
+    fcmTokenSaved,
+    needsDeviceLink,
     wpnBusy,
     wpnFeedback,
     hasSentTestNotification,
@@ -36,6 +63,7 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
 
   const [open, setOpen] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
+  const [activationModalOpen, setActivationModalOpen] = useState(false);
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [recipientId, setRecipientId] = useState('role:student');
@@ -44,6 +72,11 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const uid = currentUser?.profile.id || '';
+  const [promptSnoozed, setPromptSnoozed] = useState(false);
+
+  useEffect(() => {
+    setPromptSnoozed(uid ? isPushPromptSnoozed(uid) : false);
+  }, [uid]);
 
   // إغلاق القائمة عند الضغط خارجها
   useEffect(() => {
@@ -72,12 +105,12 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
     setSendMessage(null);
     setSendBusy(true);
     try {
-      await sendNotification({ title, body, recipientId });
+      const pushRes = await sendNotification({ title, body, recipientId });
       setTitle('');
       setBody('');
       setComposeOpen(false);
-      setSendMessage('تم إرسال الإشعار بنجاح.');
-      window.setTimeout(() => setSendMessage(null), 3500);
+      setSendMessage(formatPushDeliveryMessage(pushRes));
+      window.setTimeout(() => setSendMessage(null), 5000);
     } catch (err) {
       setSendMessage(err instanceof Error ? err.message : 'تعذر إرسال الإشعار.');
     } finally {
@@ -85,22 +118,110 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
     }
   };
 
+  const showDeviceAlertOnBell = needsDeviceLink || wpnStatus === 'default';
+  // بطاقة واضحة تطلب تفعيل إشعارات الهاتف: بدونها لا يُحفظ عنوان الجهاز، فلا يصله أي إشعار والموقع مغلق
+  const showPushPrompt =
+    !promptSnoozed &&
+    !open &&
+    (wpnStatus === 'default' || wpnStatus === 'ios-needs-install' || needsDeviceLink);
+
   return (
     <div ref={containerRef} className="relative">
+      {showPushPrompt && (
+        <div
+          role="region"
+          aria-label="تفعيل إشعارات الهاتف"
+          className="fixed inset-x-3 bottom-24 sm:bottom-6 sm:inset-x-auto sm:left-6 sm:w-96 z-40 bg-white rounded-2xl border border-amber-200 shadow-xl p-4 space-y-3"
+        >
+          <div className="flex items-start gap-2.5">
+            <BellRing size={18} className="text-[#E65300] shrink-0 mt-0.5" />
+            <div className="min-w-0 space-y-1">
+              <p className="text-sm font-bold text-[#0D1117]">
+                {wpnStatus === 'ios-needs-install'
+                  ? 'لتصلك تنبيهات الورد على iPhone'
+                  : needsDeviceLink
+                    ? 'اربط هذا الجهاز بالإشعارات'
+                    : 'فعّل إشعارات الهاتف'}
+              </p>
+              <p className="text-xs text-neutral-600 leading-relaxed">
+                {wpnStatus === 'ios-needs-install'
+                  ? 'أضف «ورد» إلى الشاشة الرئيسية (مشاركة ← إضافة إلى الشاشة الرئيسية)، ثم افتحه من الأيقونة وفعّل الإشعارات.'
+                  : 'لتصلك التذكيرات ورسائل المشرف على هاتفك حتى والموقع مغلق.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                snoozePushPrompt(uid);
+                setPromptSnoozed(true);
+              }}
+              className="min-h-[36px] px-3 rounded-xl text-xs font-semibold text-neutral-600 hover:bg-neutral-100 cursor-pointer"
+            >
+              لاحقًا
+            </button>
+            {wpnStatus !== 'ios-needs-install' && (
+              <button
+                type="button"
+                onClick={enableWpn}
+                disabled={wpnBusy}
+                className="min-h-[36px] px-4 rounded-xl bg-[#E65300] hover:bg-[#CC4900] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+              >
+                <BellRing size={14} />
+                <span>
+                  {wpnBusy
+                    ? 'جاري التفعيل...'
+                    : needsDeviceLink
+                      ? 'ربط هذا الجهاز'
+                      : 'تفعيل الإشعارات'}
+                </span>
+              </button>
+            )}
+          </div>
+          {wpnFeedback && (
+            <p className="text-[11px] text-neutral-700 leading-relaxed">{wpnFeedback}</p>
+          )}
+        </div>
+      )}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        aria-label="الإشعارات"
+        aria-label={
+          needsDeviceLink
+            ? 'الإشعارات — يلزم ربط هذا الجهاز'
+            : wpnStatus === 'default'
+              ? 'الإشعارات — فعّل إشعارات هذا الجهاز'
+              : 'الإشعارات'
+        }
+        title={
+          needsDeviceLink
+            ? 'يلزم ربط هذا الجهاز لاستقبال الإشعارات'
+            : wpnStatus === 'default'
+              ? 'فعّل إشعارات هذا الجهاز'
+              : 'الإشعارات'
+        }
         aria-expanded={open}
         aria-haspopup="dialog"
-        className="relative min-w-[40px] min-h-[40px] px-2.5 rounded-xl border border-neutral-200 hover:bg-neutral-50 text-neutral-700 hover:text-[#0D1117] flex items-center justify-center transition-colors cursor-pointer"
+        className={`relative min-w-[40px] min-h-[40px] px-2.5 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
+          needsDeviceLink
+            ? 'border-amber-300 bg-amber-50/80 hover:bg-amber-100/80 text-amber-900'
+            : 'border-neutral-200 hover:bg-neutral-50 text-neutral-700 hover:text-[#0D1117]'
+        }`}
       >
-        {isWpnActive ? <BellRing size={17} /> : <Bell size={17} />}
-        {unreadCount > 0 && (
+        {isWpnActive && fcmTokenSaved ? <BellRing size={17} /> : <Bell size={17} />}
+        {unreadCount > 0 ? (
           <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#E65300] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
             {unreadCount > 9 ? '9+' : unreadCount}
           </span>
-        )}
+        ) : showDeviceAlertOnBell ? (
+          <span
+            aria-hidden="true"
+            className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center"
+          >
+            !
+          </span>
+        ) : null}
       </button>
 
       {open && (
@@ -141,26 +262,53 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
             </div>
           </div>
 
-          {/* شريط حالة وتفعيل الإشعارات */}
           {/* شريط حالة وتفعيل إشعارات الويب الفورية (WPN) */}
           <div className="px-4 py-3 bg-[#F7F8FA] border-b border-neutral-200/80 space-y-2">
             {isWpnActive ? (
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-semibold text-emerald-800 flex items-center gap-1.5">
-                  <BellRing size={14} className="shrink-0" />
-                  <span>الإشعارات مفعّلة</span>
+              needsDeviceLink ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 space-y-2">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle size={15} className="text-amber-700 shrink-0 mt-0.5" />
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-xs font-bold text-amber-950">هذا الجهاز بانتظار الربط</p>
+                      <p className="text-[11px] text-amber-900 leading-relaxed">
+                        الإذن ممنوح، لكن لم يُحفظ عنوان هذا الجهاز بعد. اضغط «ربط هذا الجهاز» لتصلك
+                        الإشعارات عليه.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={enableWpn}
+                      disabled={wpnBusy}
+                      className="min-h-[34px] px-3.5 rounded-xl bg-[#E65300] hover:bg-[#CC4900] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <BellRing size={13} />
+                      <span>{wpnBusy ? 'جاري الربط...' : 'ربط هذا الجهاز'}</span>
+                    </button>
+                  </div>
                 </div>
-                {!hasSentTestNotification && (
-                  <button
-                    type="button"
-                    onClick={sendTestNotification}
-                    disabled={wpnBusy}
-                    className="min-h-[30px] px-2.5 rounded-lg bg-white border border-neutral-200 hover:bg-neutral-50 disabled:opacity-60 text-[11px] font-semibold text-[#0D1117] cursor-pointer shrink-0 whitespace-nowrap"
-                  >
-                    {wpnBusy ? 'جاري الإرسال...' : 'إرسال إشعار تجريبي'}
-                  </button>
-                )}
-              </div>
+              ) : (
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-emerald-800 flex items-center gap-1.5">
+                    <BellRing size={14} className="shrink-0" />
+                    <span>
+                      {fcmTokenSaved ? 'الإشعارات مفعّلة' : 'جاري التحقق من ربط الجهاز...'}
+                    </span>
+                  </div>
+                  {!hasSentTestNotification && fcmTokenSaved && (
+                    <button
+                      type="button"
+                      onClick={sendTestNotification}
+                      disabled={wpnBusy}
+                      className="min-h-[30px] px-2.5 rounded-lg bg-white border border-neutral-200 hover:bg-neutral-50 disabled:opacity-60 text-[11px] font-semibold text-[#0D1117] cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      {wpnBusy ? 'جاري الإرسال...' : 'إرسال إشعار تجريبي'}
+                    </button>
+                  )}
+                </div>
+              )
             ) : wpnStatus === 'denied' ? (
               <p className="text-[11px] text-amber-900 leading-relaxed">
                 الإشعارات محظورة حاليًا. لتفعيلها، اضغط أيقونة الإعدادات بجانب رابط الموقع واسمح بـ
@@ -196,17 +344,31 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
           {canSendNotifications && (
             <div className="px-4 py-2.5 border-b border-neutral-200/80 bg-white">
               {!composeOpen ? (
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setComposeOpen(true)}
-                    className="text-xs font-semibold text-[#E65300] hover:text-[#CC4900] flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Send size={13} />
-                    <span>إرسال إشعار للطلاب أو المشرفين</span>
-                  </button>
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setComposeOpen(true)}
+                      className="text-xs font-semibold text-[#E65300] hover:text-[#CC4900] flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Send size={13} />
+                      <span>إرسال إشعار للطلاب أو المشرفين</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOpen(false);
+                        setActivationModalOpen(true);
+                      }}
+                      className="min-h-[30px] px-2.5 rounded-lg border border-neutral-200 bg-[#F7F8FA] hover:bg-neutral-100 text-[11px] font-semibold text-[#0D1117] whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      حالة التفعيل
+                    </button>
+                  </div>
                   {sendMessage && (
-                    <span className="text-[11px] font-medium text-emerald-700">{sendMessage}</span>
+                    <p className="text-[11px] font-medium text-neutral-700 leading-relaxed">
+                      {sendMessage}
+                    </p>
                   )}
                 </div>
               ) : (
@@ -319,6 +481,20 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
             )}
           </div>
         </div>
+      )}
+
+      {canSendNotifications && (
+        <PushActivationModal
+          isOpen={activationModalOpen}
+          onClose={() => setActivationModalOpen(false)}
+          recipients={studentOptions.map<PushRecipientCandidate>((stu) => ({
+            id: stu.id,
+            name: stu.name,
+            role: 'student',
+            circle: 'circle' in stu ? stu.circle : undefined,
+            disabled: 'disabled' in stu ? stu.disabled : undefined,
+          }))}
+        />
       )}
     </div>
   );

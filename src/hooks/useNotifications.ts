@@ -32,6 +32,7 @@ import {
   showLocalPushNotification,
   subscribeToWebPush,
   triggerWorkerWebPush,
+  WorkerPushResult,
 } from '../services/webPush';
 
 // مفاتيح التخزين المحلي: إلغاء المستخدم للإشعارات، ومزامنة رمز FCM مرة واحدة لكل جلسة
@@ -137,6 +138,7 @@ export function useNotifications() {
   const [wpnStatus, setWpnStatus] = useState<WpnStatus>(() => getWpnStatus());
   const [optedOut, setOptedOut] = useState<boolean>(() => readOptOut());
   const [fcmTokenSaved, setFcmTokenSaved] = useState<boolean>(false);
+  const [tokenSyncChecked, setTokenSyncChecked] = useState<boolean>(false);
   const [wpnBusy, setWpnBusy] = useState<boolean>(false);
   const [wpnFeedback, setWpnFeedback] = useState<string | null>(null);
 
@@ -160,6 +162,8 @@ export function useNotifications() {
   useEffect(() => {
     setWpnStatus(getWpnStatus());
     setHasSentTestNotification(readTestNotificationSent(uid));
+    setFcmTokenSaved(false);
+    setTokenSyncChecked(false);
   }, [uid]);
 
   // مزامنة أحدث 15 إشعارًا فقط لتقليل استهلاك القراءات اليومي
@@ -268,7 +272,10 @@ export function useNotifications() {
 
   // مزامنة رمز FCM بصمت مرة واحدة في الجلسة إذا كان الإذن ممنوحًا سابقًا (دعم تعدد الأجهزة دون قراءات إضافية)
   useEffect(() => {
-    if (!uid || !role || !isWpnActive || !hasVapidKey) return;
+    if (!uid || !role || !isWpnActive || !hasVapidKey) {
+      setTokenSyncChecked(false);
+      return;
+    }
     let active = true;
 
     const sessionKey = `${WPN_SYNCED_SESSION_KEY}:${uid}`;
@@ -281,13 +288,18 @@ export function useNotifications() {
     if (cachedToken) {
       currentDeviceTokenRef.current = cachedToken;
       setFcmTokenSaved(true);
+      setTokenSyncChecked(true);
       return;
     }
 
     void refreshFcmTokenSilently().then(async (token) => {
-      if (!active || !token) return;
+      if (!active) return;
+      if (!token) {
+        setFcmTokenSaved(false);
+        setTokenSyncChecked(true);
+        return;
+      }
       currentDeviceTokenRef.current = token;
-      setFcmTokenSaved(true);
       try {
         await setDoc(
           doc(db, 'push_tokens', uid),
@@ -302,12 +314,18 @@ export function useNotifications() {
           },
           { merge: true },
         );
+        if (!active) return;
+        setFcmTokenSaved(true);
+        setTokenSyncChecked(true);
         try {
           sessionStorage.setItem(sessionKey, token);
         } catch {
           // تجاهل
         }
       } catch (error) {
+        if (!active) return;
+        setFcmTokenSaved(false);
+        setTokenSyncChecked(true);
         handleFirestoreError(error, OperationType.WRITE, `push_tokens/${uid}`);
       }
     });
@@ -359,31 +377,38 @@ export function useNotifications() {
       if (result.status === 'granted') {
         writeOptOut(false);
         setOptedOut(false);
-        setFcmTokenSaved(Boolean(result.token));
         if (result.token) {
           currentDeviceTokenRef.current = result.token;
-          try {
-            sessionStorage.setItem(`${WPN_SYNCED_SESSION_KEY}:${uid}`, result.token);
-          } catch {
-            // تجاهل
-          }
         }
 
-        await setDoc(
-          doc(db, 'push_tokens', uid),
-          {
-            userId: uid,
-            role,
-            token: result.token || '',
-            ...(result.token ? { tokens: arrayUnion(result.token) } : {}),
-            enabled: true,
-            updatedAt: new Date().toISOString(),
-            userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 180) : '',
-          },
-          { merge: true },
-        ).catch((error) => {
+        let savedToFirestore = false;
+        try {
+          await setDoc(
+            doc(db, 'push_tokens', uid),
+            {
+              userId: uid,
+              role,
+              token: result.token || '',
+              ...(result.token ? { tokens: arrayUnion(result.token) } : {}),
+              enabled: true,
+              updatedAt: new Date().toISOString(),
+              userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 180) : '',
+            },
+            { merge: true },
+          );
+          savedToFirestore = Boolean(result.token);
+          if (result.token) {
+            try {
+              sessionStorage.setItem(`${WPN_SYNCED_SESSION_KEY}:${uid}`, result.token);
+            } catch {
+              // تجاهل
+            }
+          }
+        } catch (error) {
           handleFirestoreError(error, OperationType.WRITE, `push_tokens/${uid}`);
-        });
+        }
+        setFcmTokenSaved(savedToFirestore);
+        setTokenSyncChecked(true);
       }
     } finally {
       setWpnBusy(false);
@@ -432,8 +457,8 @@ export function useNotifications() {
       setWpnBusy(true);
       try {
         const res = await triggerWorkerWebPush({
-          title: 'إشعار تجريبي خلفي من ورد',
-          body: 'ربط Firebase Spark + Cloudflare Worker يعمل بنجاح وستصلك الإشعارات حتى والتطبيق مغلق.',
+          title: 'إشعار تجريبي من ورد',
+          body: 'ستصلك تنبيهات الورد على جهازك بنجاح.',
           recipientId: uid,
           url: '/',
           tag: `wird-test-${Date.now()}`,
@@ -441,15 +466,17 @@ export function useNotifications() {
         if (res.ok && res.sent > 0) {
           writeTestNotificationSent(uid);
           setHasSentTestNotification(true);
-          setWpnFeedback('تم إرسال إشعار حقيقي عبر Cloudflare + FCM إلى جهازك بنجاح.');
+          setWpnFeedback('تم إرسال الإشعار التجريبي إلى جهازك بنجاح.');
           return;
         }
         if (res.ok && res.total === 0) {
           setWpnFeedback(
-            'الخادم متصل، لكن لم يُحفظ رمز الإشعارات لهذا الجهاز بعد؛ أعد تحميل الصفحة أو تحقق من صلاحية الإشعارات في المتصفح.',
+            'لم يُحفظ رمز الإشعارات لهذا الجهاز بعد؛ أعد تحميل الصفحة أو تحقق من السماح بالإشعارات في المتصفح.',
           );
           return;
         }
+        setWpnFeedback(`تعذر إرسال إشعار الهاتف (${res.error || 'فشل الإرسال'}).`);
+        return;
       } finally {
         setWpnBusy(false);
       }
@@ -457,7 +484,7 @@ export function useNotifications() {
 
     const shown = await showLocalPushNotification(
       'إشعار تجريبي من تطبيق ورد',
-      'تم تفعيل الإشعارات بنجاح على جهازك.',
+      'تم تفعيل الإشعارات المحلية على هذا المتصفح.',
     );
     if (shown) {
       writeTestNotificationSent(uid);
@@ -465,7 +492,9 @@ export function useNotifications() {
     }
     setWpnFeedback(
       shown
-        ? 'تم إرسال إشعار تجريبي الآن بنجاح.'
+        ? !workerUrl
+          ? 'ظهر تنبيه محلي على هذا المتصفح فقط؛ لتلقي الإشعارات من الدعم الفني أضف VITE_PUSH_WORKER_URL.'
+          : 'ظهر تنبيه محلي على هذا المتصفح فقط؛ لربط الجهاز بالإشعارات البعيدة أضف VITE_FIREBASE_VAPID_KEY.'
         : 'تعذر عرض الإشعار؛ تأكد من السماح بالإشعارات في إعدادات المتصفح.',
     );
   }, [uid, hasVapidKey, hasSentTestNotification]);
@@ -515,7 +544,7 @@ export function useNotifications() {
   }, [uid, notifications]);
 
   const sendNotification = useCallback(
-    async (input: SendNotificationInput) => {
+    async (input: SendNotificationInput): Promise<WorkerPushResult> => {
       if (!uid || (role !== 'supervisor' && role !== 'support')) {
         throw new Error('لا تملك صلاحية إرسال الإشعارات.');
       }
@@ -539,7 +568,7 @@ export function useNotifications() {
           url: '/',
         });
 
-        void triggerWorkerWebPush({
+        return await triggerWorkerWebPush({
           title: cleanTitle,
           body: cleanBody,
           recipientId: cleanRecipient,
@@ -564,6 +593,7 @@ export function useNotifications() {
     isWpnActive,
     hasVapidKey,
     fcmTokenSaved,
+    needsDeviceLink: isWpnActive && hasVapidKey && tokenSyncChecked && !fcmTokenSaved,
     wpnBusy,
     wpnFeedback,
     hasSentTestNotification,

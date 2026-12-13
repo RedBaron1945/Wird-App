@@ -16,10 +16,14 @@ import { WpnStatus } from '../types';
 const PUSH_SW_PATH = '/firebase-messaging-sw.js';
 const PUSH_SW_SCOPE = '/firebase-cloud-messaging-push-scope';
 
+const DEFAULT_VAPID_PUBLIC_KEY =
+  'BNwfMRHsBoxLTu83h5g436Ry9DZGvlUgmvbIR5UkyJmCY3JytTpDezAb6fRq2y_UQ_xDtjfFbq253aw9C8WvCe0';
+const DEFAULT_PUSH_WORKER_URL = 'https://werd-push-worker.bbrys005.workers.dev';
+
 // مفتاح VAPID العام من ملف .env (مطلوب لاشتراك إشعارات الجوال)
 export function getVapidPublicKey(): string {
   const key = import.meta.env.VITE_FIREBASE_VAPID_KEY;
-  return typeof key === 'string' ? key.trim() : '';
+  return typeof key === 'string' && key.trim() ? key.trim() : DEFAULT_VAPID_PUBLIC_KEY;
 }
 
 // هل الجهاز آيفون أو آيباد؟
@@ -259,12 +263,15 @@ export async function subscribeToWebPush(): Promise<WpnSubscribeResult> {
         ? 'تم تفعيل الإشعارات وربط الجهاز بنجاح لاستقبال التنبيهات حتى عند إغلاق التطبيق.'
         : 'تم منح إذن الإشعارات، ولكن تعذر استخراج رمز الجهاز حاليًا.',
     };
-  } catch {
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : '';
     return {
       status: 'granted',
       token: null,
       fcmReady: false,
-      message: 'تم منح إذن إشعارات المتصفح، لكن تحقق من صحة مفتاح VAPID لتفعيل الدفع في الخلفية.',
+      message: reason
+        ? `تم منح الإذن، لكن تعذر ربط هذا الجهاز بالإشعارات (${reason}).`
+        : 'تم منح إذن إشعارات المتصفح، لكن تعذر ربط هذا الجهاز بالإشعارات.',
     };
   }
 }
@@ -290,8 +297,10 @@ export async function listenForegroundPush(
 
 // عنوان Cloudflare Worker الذي يرسل الإشعارات (من VITE_PUSH_WORKER_URL)
 export function getPushWorkerUrl(): string {
-  const url = import.meta.env.VITE_PUSH_WORKER_URL;
-  return typeof url === 'string' ? url.trim().replace(/\/+$/, '') : '';
+  const raw = import.meta.env.VITE_PUSH_WORKER_URL;
+  const candidate = typeof raw === 'string' && raw.trim() ? raw.trim() : DEFAULT_PUSH_WORKER_URL;
+  const withProtocol = /^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`;
+  return withProtocol.replace(/\/+$/, '').replace(/\/(send-push|health)$/i, '');
 }
 
 // رد الـ Worker: كم جهازًا وصله الإشعار من أصل كم
@@ -300,6 +309,31 @@ export interface WorkerPushResult {
   sent: number;
   total: number;
   error?: string;
+}
+
+export function formatPushDeliveryMessage(push: WorkerPushResult): string {
+  if (push.ok && push.sent > 0) {
+    return `تم إرسال الإشعار بنجاح (وصل إشعار الهاتف إلى ${push.sent} جهاز).`;
+  }
+  if (push.error === 'WORKER_URL_MISSING') {
+    return 'تم الحفظ داخل المنصة فقط؛ إشعار الهاتف غير متاح لعدم ضبط رابط Worker (VITE_PUSH_WORKER_URL).';
+  }
+  if (push.error === 'NOT_SIGNED_IN') {
+    return 'تم الحفظ داخل المنصة فقط؛ تعذر التحقق من جلسة المصادقة لإرسال إشعار الهاتف.';
+  }
+  if (!push.ok) {
+    if (push.error === 'NETWORK_ERROR') {
+      return 'تم الحفظ داخل المنصة، لكن تعذر الاتصال بـ Worker (تحقق من إضافة رابط هذا الموقع في ALLOWED_ORIGINS بإعدادات Worker).';
+    }
+    if (push.error?.startsWith('HTTP_404')) {
+      return `تم الحفظ داخل المنصة، لكن رابط Worker غير صحيح أو غير منشور (${push.error}).`;
+    }
+    return `تم الحفظ داخل المنصة، لكن تعذر إرسال إشعار الهاتف (${push.error || 'خطأ في Worker'}).`;
+  }
+  if (push.total === 0) {
+    return 'تم الحفظ داخل المنصة، لكن المستلم لم يفعّل الإشعارات على هاتفه بعد (لا يوجد رمز جهاز محفوظ).';
+  }
+  return `تم الحفظ داخل المنصة، لكن فشل إيصال إشعار الهاتف (${push.error || 'رمز الجهاز غير صالح'}).`;
 }
 
 /**
@@ -322,9 +356,10 @@ export async function triggerWorkerWebPush(payload: {
     return { ok: false, sent: 0, total: 0, error: 'NOT_SIGNED_IN' };
   }
 
+  const endpoint = `${workerUrl}/send-push`;
   try {
     const idToken = await user.getIdToken();
-    const res = await fetch(`${workerUrl}/send-push`, {
+    const res = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -352,7 +387,10 @@ export async function triggerWorkerWebPush(payload: {
         ok: false,
         sent: 0,
         total: 0,
-        error: data.detail || data.error || `HTTP_${res.status}`,
+        error:
+          data.detail ||
+          data.error ||
+          (res.status === 404 ? `HTTP_404: ${endpoint}` : `HTTP_${res.status}`),
       };
     }
 
@@ -364,5 +402,54 @@ export async function triggerWorkerWebPush(payload: {
     };
   } catch {
     return { ok: false, sent: 0, total: 0, error: 'NETWORK_ERROR' };
+  }
+}
+
+/** نتيجة فحص Cloudflare Worker (من نقطة /health?deep=1) */
+export interface PushWorkerHealth {
+  reachable: boolean;
+  configured: boolean;
+  missing: string[];
+  oauthOk: boolean | null;
+  oauthError?: string;
+  originAllowed: boolean | null;
+  error?: string;
+}
+
+/**
+ * يفحص Worker الإشعارات: هل هو منشور ويمكن الوصول إليه من هذا الموقع؟
+ * هل أسراره مضبوطة؟ وهل يقبل Google مفتاح Service Account؟
+ */
+export async function checkPushWorkerHealth(): Promise<PushWorkerHealth> {
+  const empty: PushWorkerHealth = {
+    reachable: false,
+    configured: false,
+    missing: [],
+    oauthOk: null,
+    originAllowed: null,
+  };
+  const workerUrl = getPushWorkerUrl();
+  if (!workerUrl) return { ...empty, error: 'WORKER_URL_MISSING' };
+  try {
+    const res = await fetch(`${workerUrl}/health?deep=1`, { cache: 'no-store' });
+    if (!res.ok) return { ...empty, error: `HTTP_${res.status}` };
+    const data = (await res.json()) as {
+      configured?: boolean;
+      missing?: string[];
+      oauth?: { ok?: boolean; error?: string };
+      originAllowed?: boolean | null;
+    };
+    return {
+      reachable: true,
+      configured: data.configured === true,
+      missing: Array.isArray(data.missing) ? data.missing : [],
+      oauthOk: data.oauth ? data.oauth.ok === true : null,
+      oauthError: data.oauth?.error,
+      // نسخة Worker القديمة لا ترسل هذا الحقل؛ وصول الرد أصلًا يعني أن النطاق مسموح
+      originAllowed: typeof data.originAllowed === 'boolean' ? data.originAllowed : true,
+    };
+  } catch {
+    // فشل الاتصال: الـ Worker غير منشور على هذا الرابط، أو نطاق الموقع غير مضاف في ALLOWED_ORIGINS
+    return { ...empty, error: 'NETWORK_ERROR' };
   }
 }

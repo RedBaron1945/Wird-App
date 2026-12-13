@@ -2,6 +2,9 @@
  * الحسابات المرتبطة افتراضيًا في Firebase (معرف الدعم والمشرف ومعرّفات طلاب حلقة تكوين النسيم).
  */
 /**
+ * الحسابات المرتبطة افتراضيًا في Firebase (معرف الدعم والمشرف ومعرّفات طلاب حلقة تكوين النسيم).
+ */
+/**
  * الحسابات المرتبطة مسبقًا: معرّف الدعم الفني والمشرف الأصلي وطلاب حلقة «تكوين النسيم».
  * || تُستخدم كبيانات احتياطية عند الدخول (إن لم تُنشأ مستنداتهم في Firestore بعد)،
  * ولإنشاء هذه المستندات تلقائيًا عند أول دخول.
@@ -13,8 +16,6 @@ import { StudentProfile, StudentTarget, SupervisorProfile, SupportProfile } from
 export const SUPPORT_UID = 'lSInGaCCBYaIs78ixqdmn7woXdu2';
 // مشرف حلقة «تكوين النسيم»
 export const SUPERVISOR_UID = 'YBmWBJx8zMftVQ0CvwMvrC0y6jj2';
-// معرّف مشرف الحلقة السابق: تُنقل الحلقة منه إلى SUPERVISOR_UID تلقائيًا عند فتح لوحة الدعم
-export const PREVIOUS_SUPERVISOR_UID = 'x5ic0kd5v4ehCC2kenFMkbN4NgA2';
 export const STUDENT_ANMAR_UID = 'Wod8sKAzS0YzCfdj93TmTXojLRk1';
 
 export const TAKWEEN_NASEEM_CIRCLE = 'تكوين النسيم';

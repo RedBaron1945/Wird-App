@@ -3,7 +3,9 @@
  * يتيح إرسال إشعارات مخصصة (للجميع، فئة، حلقة، أو فرد) وضبط التذكيرات التلقائية ومراجعة سجل الإرسال.
  */
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { Bell, Bot, Save, Send, Sparkles, Trash2 } from 'lucide-react';
+import { Bell, BellRing, Bot, Save, Send, Sparkles, Trash2 } from 'lucide-react';
+import { PushActivationModal, PushRecipientCandidate } from '../common/PushActivationModal';
+import { PushDiagnosticsCard } from './PushDiagnosticsCard';
 import {
   AppNotification,
   AutoNotificationSettings,
@@ -64,6 +66,7 @@ export function SupportNotificationsTab({
   onTriggerMissingReminderNow,
 }: SupportNotificationsTabProps) {
   const [section, setSection] = useState<'custom' | 'auto'>('custom');
+  const [activationModalOpen, setActivationModalOpen] = useState(false);
 
   // حالة الإشعار المخصص
   const [recipientId, setRecipientId] = useState('role:student');
@@ -102,6 +105,26 @@ export function SupportNotificationsTab({
     supervisors.forEach((s) => map.set(s.id, s.name));
     return map;
   }, [students, supervisors]);
+
+  const activationRecipients = useMemo<PushRecipientCandidate[]>(
+    () => [
+      ...supervisors.map((sup) => ({
+        id: sup.id,
+        name: sup.name,
+        role: 'supervisor' as const,
+        circle: sup.circle,
+        disabled: sup.disabled,
+      })),
+      ...students.map((stu) => ({
+        id: stu.id,
+        name: stu.name,
+        role: 'student' as const,
+        circle: stu.circle,
+        disabled: stu.disabled,
+      })),
+    ],
+    [students, supervisors],
+  );
 
   const describeRecipient = (target: string): string => {
     if (target === 'all') return 'الجميع (طلاب ومشرفون)';
@@ -165,30 +188,45 @@ export function SupportNotificationsTab({
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center gap-1.5 bg-white border border-neutral-200 rounded-2xl p-1.5 w-fit">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 bg-white border border-neutral-200 rounded-2xl p-1.5 w-fit">
+          <button
+            type="button"
+            onClick={() => setSection('custom')}
+            className={`min-h-[38px] px-4 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              section === 'custom'
+                ? 'bg-[#0D1117] text-white'
+                : 'text-neutral-600 hover:text-[#0D1117]'
+            }`}
+          >
+            <Send size={14} />
+            <span>الإشعارات المخصصة</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('auto')}
+            className={`min-h-[38px] px-4 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              section === 'auto'
+                ? 'bg-[#0D1117] text-white'
+                : 'text-neutral-600 hover:text-[#0D1117]'
+            }`}
+          >
+            <Bot size={14} />
+            <span>الإشعارات التلقائية</span>
+          </button>
+        </div>
+
         <button
           type="button"
-          onClick={() => setSection('custom')}
-          className={`min-h-[38px] px-4 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-            section === 'custom'
-              ? 'bg-[#0D1117] text-white'
-              : 'text-neutral-600 hover:text-[#0D1117]'
-          }`}
+          onClick={() => setActivationModalOpen(true)}
+          className="min-h-[42px] px-4 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-semibold text-[#0D1117] flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
         >
-          <Send size={14} />
-          <span>الإشعارات المخصصة</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setSection('auto')}
-          className={`min-h-[38px] px-4 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-            section === 'auto' ? 'bg-[#0D1117] text-white' : 'text-neutral-600 hover:text-[#0D1117]'
-          }`}
-        >
-          <Bot size={14} />
-          <span>الإشعارات التلقائية</span>
+          <BellRing size={15} className="text-[#E65300]" />
+          <span>حالة تفعيل الإشعارات</span>
         </button>
       </div>
+
+      <PushDiagnosticsCard />
 
       {section === 'custom' ? (
         <div className="space-y-5">
@@ -575,6 +613,11 @@ export function SupportNotificationsTab({
           </section>
         </form>
       )}
+      <PushActivationModal
+        isOpen={activationModalOpen}
+        onClose={() => setActivationModalOpen(false)}
+        recipients={activationRecipients}
+      />
     </div>
   );
 }
