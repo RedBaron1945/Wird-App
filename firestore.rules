@@ -12,7 +12,7 @@ service cloud.firestore {
 
     // المشرف الأصلي (معرّفه ثابت) — يُنشئ مستنده بنفسه عند أول دخول
     function isLegacySupervisor() {
-      return isSignedIn() && request.auth.uid == 'x5ic0kd5v4ehCC2kenFMkbN4NgA2';
+      return isSignedIn() && request.auth.uid == 'YBmWBJx8zMftVQ0CvwMvrC0y6jj2';
     }
 
     // مشرف = المشرف الأصلي، أو حساب أنشأه الدعم في supervisors وغير معطَّل
@@ -60,6 +60,19 @@ service cloud.firestore {
         : 960;
     }
 
+    // هل منح الدعمُ الطالبَ استثناءً للتسجيل المتأخر لهذا اليوم؟ (مستند late_exceptions/{uid}_{date})
+    // يجب أن يكون مفعّلًا، ولم تنتهِ مدته إن كانت له مدة (expiresAt)
+    function hasLateException(uid, dateStr) {
+      let exPath = /databases/$(database)/documents/late_exceptions/$(uid + '_' + dateStr);
+      let data = exists(exPath) ? get(exPath).data : {};
+      return exists(exPath) &&
+        data.active == true &&
+        (
+          !('expiresAt' in data) ||
+          (data.expiresAt is timestamp && request.time <= data.expiresAt)
+        );
+    }
+
     // إعدادات المهلة الأسبوعية (مستند settings/wird_deadline)، أو {} إن لم يوجد
     function deadlineSettings() {
       let path = /databases/$(database)/documents/settings/wird_deadline;
@@ -83,17 +96,19 @@ service cloud.firestore {
         : (todayRiyadh - duration.value(daysSince, 'd'));
     }
 
-    // هل يسمح بالتسجيل لهذا التاريخ؟ لا تسجيل للمستقبل، ولا لما قبل آخر إغلاق (إن كانت المهلة مفعّلة).
+    // هل يسمح بالتسجيل لهذا التاريخ؟ لا تسجيل للمستقبل، ولا لما قبل آخر إغلاق (إن كانت المهلة مفعّلة)
+    // إلا إذا كان للطالب استثناء تأخير ساري لهذا اليوم.
     // التوقيت بتوقيت الرياض (UTC+3).
     // (مقسّمة على عدة دوال لأن Firestore لا يسمح بأكثر من 10 متغيرات let في الدالة الواحدة)
-    function isWithinWeeklyDeadline(entryTs) {
+    function isWithinWeeklyDeadline(entryTs, uid, dateStr) {
       let nowRiyadh = request.time + duration.value(3, 'h');
       let settings = deadlineSettings();
       let deadlineEnabled = settings.get('enabled', false) == true;
       let cutMinutes = parseCutoffMinutes(settings.get('cutoffTime', '16:00'));
       return entryTs <= nowRiyadh.date() && (
         !deadlineEnabled ||
-        entryTs > lastLockedDate(nowRiyadh, cutoffDayOfWeek(settings), cutMinutes)
+        entryTs > lastLockedDate(nowRiyadh, cutoffDayOfWeek(settings), cutMinutes) ||
+        hasLateException(uid, dateStr)
       );
     }
 
@@ -104,7 +119,7 @@ service cloud.firestore {
         isValidDateISO(data.date) &&
         entryId == request.auth.uid + '_' + data.date &&
         (parseDateISO(data.date).dayOfWeek() % 7) <= 3 &&
-        isWithinWeeklyDeadline(parseDateISO(data.date));
+        isWithinWeeklyDeadline(parseDateISO(data.date), request.auth.uid, data.date);
     }
 
     match /students/{studentId} {
@@ -161,6 +176,20 @@ service cloud.firestore {
     match /settings/{settingId} {
       allow read: if isSignedIn();
       allow write: if isSupport();
+    }
+
+    // استثناءات التسجيل المتأخر: يمنحها ويلغيها الدعم فقط، والطالب يقرأ استثناءاته هو
+    match /late_exceptions/{exceptionId} {
+      allow read: if isSupport() || isSupervisor() ||
+        (isSignedIn() && resource.data.studentId == request.auth.uid);
+      allow create, update, delete: if isSupport();
+    }
+
+    // سجل التدقيق: يكتبه الدعم عند منح/إلغاء الاستثناءات، ولا يُعدَّل ولا يُحذف أبدًا
+    match /audit_logs/{logId} {
+      allow read: if isSupport() || isSupervisor();
+      allow create: if isSupport();
+      allow update, delete: if false;
     }
   }
 }
