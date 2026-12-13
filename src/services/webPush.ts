@@ -174,7 +174,13 @@ export async function refreshFcmTokenSilently(): Promise<string | null> {
 }
 
 // يطلب إذن الإشعارات من المستخدم ثم يستخرج رمز FCM الخاص بهذا الجهاز
-export async function subscribeToWebPush(): Promise<WpnSubscribeResult> {
+/**
+ * يطلب إذن الإشعارات ويستخرج رمز FCM لهذا الجهاز.
+ * forceNew: يلغي اشتراك الدفع الحالي أولًا فيُنشأ رمز جديد (لإصلاح رمز قديم رفضته Google: Device unregistered)
+ */
+export async function subscribeToWebPush(
+  options: { forceNew?: boolean } = {},
+): Promise<WpnSubscribeResult> {
   const initialStatus = getWpnStatus();
   if (initialStatus === 'ios-needs-install') {
     return {
@@ -249,6 +255,15 @@ export async function subscribeToWebPush(): Promise<WpnSubscribeResult> {
       };
     }
 
+    if (options.forceNew) {
+      try {
+        const existing = await registration.pushManager.getSubscription();
+        if (existing) await existing.unsubscribe();
+      } catch {
+        // تجاهل: سيُنشأ اشتراك جديد على أي حال
+      }
+    }
+
     const messaging = getMessaging(app);
     const token = await getToken(messaging, {
       vapidKey,
@@ -311,6 +326,13 @@ export interface WorkerPushResult {
   error?: string;
 }
 
+/** هل الخطأ يعني أن رمز الجهاز قديم ولم يعد صالحًا؟ (يحذفه الـ Worker تلقائيًا) */
+export function isUnregisteredTokenError(error?: string): boolean {
+  return Boolean(
+    error && /UNREGISTERED|NOT_FOUND|registration-token-not-registered|unregistered/i.test(error),
+  );
+}
+
 export function formatPushDeliveryMessage(push: WorkerPushResult): string {
   if (push.ok && push.sent > 0) {
     return `تم إرسال الإشعار بنجاح (وصل إشعار الهاتف إلى ${push.sent} جهاز).`;
@@ -332,6 +354,9 @@ export function formatPushDeliveryMessage(push: WorkerPushResult): string {
   }
   if (push.total === 0) {
     return 'تم الحفظ داخل المنصة، لكن المستلم لم يفعّل الإشعارات على هاتفه بعد (لا يوجد رمز جهاز محفوظ).';
+  }
+  if (isUnregisteredTokenError(push.error)) {
+    return 'تم الحفظ داخل المنصة، لكن أجهزة المستلم مسجّلة بعناوين قديمة (حُذفت تلقائيًا)؛ يلزمه فتح الموقع وربط جهازه من جديد.';
   }
   return `تم الحفظ داخل المنصة، لكن فشل إيصال إشعار الهاتف (${push.error || 'رمز الجهاز غير صالح'}).`;
 }

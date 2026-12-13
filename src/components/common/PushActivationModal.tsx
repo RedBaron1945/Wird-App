@@ -3,6 +3,7 @@
  * بقراءة اقتصادية لمرة واحدة عند الفتح من مجموعة push_tokens في Firestore.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { BellOff, BellRing, CheckCircle2, RefreshCw, Search, X } from 'lucide-react';
 import { collection, getDocs } from 'firebase/firestore';
 import { db } from '../../firebase';
@@ -136,7 +137,9 @@ export function PushActivationModal({
 
   if (!isOpen) return null;
 
-  return (
+  // تُرسم النافذة مباشرة داخل body: الشريط العلوي (backdrop-blur) يحبس العناصر الثابتة داخله
+  // فتظهر النافذة مضغوطة أعلى الصفحة إن رُسمت داخله
+  return createPortal(
     <div
       role="dialog"
       aria-modal="true"
@@ -286,6 +289,7 @@ export function PushActivationModal({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

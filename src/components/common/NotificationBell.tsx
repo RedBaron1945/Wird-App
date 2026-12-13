@@ -2,6 +2,7 @@
  * أيقونة جرس الإشعارات في الشريط العلوي مع قائمة الإشعارات الفورية وتفعيل إشعارات الويب (WPN).
  */
 import { FormEvent, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, Bell, BellRing, CheckCheck, Send, X } from 'lucide-react';
 import { useWird } from '../../context/WirdContext';
 import { useNotifications } from '../../hooks/useNotifications';
@@ -127,63 +128,66 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
 
   return (
     <div ref={containerRef} className="relative">
-      {showPushPrompt && (
-        <div
-          role="region"
-          aria-label="تفعيل إشعارات الهاتف"
-          className="fixed inset-x-3 bottom-24 sm:bottom-6 sm:inset-x-auto sm:left-6 sm:w-96 z-40 bg-white rounded-2xl border border-amber-200 shadow-xl p-4 space-y-3"
-        >
-          <div className="flex items-start gap-2.5">
-            <BellRing size={18} className="text-[#E65300] shrink-0 mt-0.5" />
-            <div className="min-w-0 space-y-1">
-              <p className="text-sm font-bold text-[#0D1117]">
-                {wpnStatus === 'ios-needs-install'
-                  ? 'لتصلك تنبيهات الورد على iPhone'
-                  : needsDeviceLink
-                    ? 'اربط هذا الجهاز بالإشعارات'
-                    : 'فعّل إشعارات الهاتف'}
-              </p>
-              <p className="text-xs text-neutral-600 leading-relaxed">
-                {wpnStatus === 'ios-needs-install'
-                  ? 'أضف «ورد» إلى الشاشة الرئيسية (مشاركة ← إضافة إلى الشاشة الرئيسية)، ثم افتحه من الأيقونة وفعّل الإشعارات.'
-                  : 'لتصلك التذكيرات ورسائل المشرف على هاتفك حتى والموقع مغلق.'}
-              </p>
+      {/* البطاقة تُرسم داخل body حتى لا يحبسها الشريط العلوي (backdrop-blur) */}
+      {showPushPrompt &&
+        createPortal(
+          <div
+            role="region"
+            aria-label="تفعيل إشعارات الهاتف"
+            className="fixed inset-x-3 bottom-24 sm:bottom-6 sm:inset-x-auto sm:left-6 sm:w-96 z-40 bg-white rounded-2xl border border-amber-200 shadow-xl p-4 space-y-3"
+          >
+            <div className="flex items-start gap-2.5">
+              <BellRing size={18} className="text-[#E65300] shrink-0 mt-0.5" />
+              <div className="min-w-0 space-y-1">
+                <p className="text-sm font-bold text-[#0D1117]">
+                  {wpnStatus === 'ios-needs-install'
+                    ? 'لتصلك تنبيهات الورد على iPhone'
+                    : needsDeviceLink
+                      ? 'اربط هذا الجهاز بالإشعارات'
+                      : 'فعّل إشعارات الهاتف'}
+                </p>
+                <p className="text-xs text-neutral-600 leading-relaxed">
+                  {wpnStatus === 'ios-needs-install'
+                    ? 'أضف «ورد» إلى الشاشة الرئيسية (مشاركة ← إضافة إلى الشاشة الرئيسية)، ثم افتحه من الأيقونة وفعّل الإشعارات.'
+                    : 'لتصلك التذكيرات ورسائل المشرف على هاتفك حتى والموقع مغلق.'}
+                </p>
+              </div>
             </div>
-          </div>
-          <div className="flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                snoozePushPrompt(uid);
-                setPromptSnoozed(true);
-              }}
-              className="min-h-[36px] px-3 rounded-xl text-xs font-semibold text-neutral-600 hover:bg-neutral-100 cursor-pointer"
-            >
-              لاحقًا
-            </button>
-            {wpnStatus !== 'ios-needs-install' && (
+            <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
-                onClick={enableWpn}
-                disabled={wpnBusy}
-                className="min-h-[36px] px-4 rounded-xl bg-[#E65300] hover:bg-[#CC4900] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                onClick={() => {
+                  snoozePushPrompt(uid);
+                  setPromptSnoozed(true);
+                }}
+                className="min-h-[36px] px-3 rounded-xl text-xs font-semibold text-neutral-600 hover:bg-neutral-100 cursor-pointer"
               >
-                <BellRing size={14} />
-                <span>
-                  {wpnBusy
-                    ? 'جاري التفعيل...'
-                    : needsDeviceLink
-                      ? 'ربط هذا الجهاز'
-                      : 'تفعيل الإشعارات'}
-                </span>
+                لاحقًا
               </button>
+              {wpnStatus !== 'ios-needs-install' && (
+                <button
+                  type="button"
+                  onClick={() => enableWpn(needsDeviceLink)}
+                  disabled={wpnBusy}
+                  className="min-h-[36px] px-4 rounded-xl bg-[#E65300] hover:bg-[#CC4900] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <BellRing size={14} />
+                  <span>
+                    {wpnBusy
+                      ? 'جاري التفعيل...'
+                      : needsDeviceLink
+                        ? 'ربط هذا الجهاز'
+                        : 'تفعيل الإشعارات'}
+                  </span>
+                </button>
+              )}
+            </div>
+            {wpnFeedback && (
+              <p className="text-[11px] text-neutral-700 leading-relaxed">{wpnFeedback}</p>
             )}
-          </div>
-          {wpnFeedback && (
-            <p className="text-[11px] text-neutral-700 leading-relaxed">{wpnFeedback}</p>
-          )}
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
@@ -280,7 +284,7 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
                   <div className="flex justify-end">
                     <button
                       type="button"
-                      onClick={enableWpn}
+                      onClick={() => enableWpn(true)}
                       disabled={wpnBusy}
                       className="min-h-[34px] px-3.5 rounded-xl bg-[#E65300] hover:bg-[#CC4900] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
@@ -297,6 +301,17 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
                       {fcmTokenSaved ? 'الإشعارات مفعّلة' : 'جاري التحقق من ربط الجهاز...'}
                     </span>
                   </div>
+                  {fcmTokenSaved && hasSentTestNotification && (
+                    // إعادة ربط الجهاز برمز جديد إن لم تعد الإشعارات تصل (رمز قديم)
+                    <button
+                      type="button"
+                      onClick={() => enableWpn(true)}
+                      disabled={wpnBusy}
+                      className="min-h-[30px] px-2.5 rounded-lg bg-white border border-neutral-200 hover:bg-neutral-50 disabled:opacity-60 text-[11px] font-semibold text-[#0D1117] cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      {wpnBusy ? 'جاري الربط...' : 'إعادة ربط الجهاز'}
+                    </button>
+                  )}
                   {!hasSentTestNotification && fcmTokenSaved && (
                     <button
                       type="button"
@@ -326,7 +341,7 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
                 <span className="text-xs text-neutral-600">فعّل تنبيهات الورد على جهازك</span>
                 <button
                   type="button"
-                  onClick={enableWpn}
+                  onClick={() => enableWpn()}
                   disabled={wpnBusy}
                   className="min-h-[34px] px-3 rounded-xl bg-[#E65300] hover:bg-[#CC4900] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
                 >

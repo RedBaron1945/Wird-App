@@ -234,6 +234,10 @@ async function removeInvalidPushToken(projectId, accessToken, tokenDoc, badToken
   const remaining = extractUserTokens(tokenDoc).filter((t) => t !== badToken);
   const nextPrimary = remaining[remaining.length - 1] || '';
   const stillEnabled = remaining.length > 0;
+  // نحدّث نسخة المستند في الذاكرة أيضًا، حتى لا يُعيد حذفُ رمز ثانٍ الرمزَ الأول المحذوف
+  tokenDoc.token = nextPrimary;
+  tokenDoc.tokens = remaining;
+  tokenDoc.enabled = stillEnabled;
 
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/push_tokens/${encodeURIComponent(
     userId

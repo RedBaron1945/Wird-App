@@ -10,6 +10,7 @@ import {
   collection,
   doc,
   DocumentData,
+  getDoc,
   getDocs,
   limit,
   onSnapshot,
@@ -27,6 +28,7 @@ import {
   getPushWorkerUrl,
   getVapidPublicKey,
   getWpnStatus,
+  isUnregisteredTokenError,
   listenForegroundPush,
   refreshFcmTokenSilently,
   showLocalPushNotification,
@@ -37,7 +39,8 @@ import {
 
 // مفاتيح التخزين المحلي: إلغاء المستخدم للإشعارات، ومزامنة رمز FCM مرة واحدة لكل جلسة
 const WPN_OPT_OUT_KEY = 'wird_wpn_opt_out_v1';
-const WPN_SYNCED_SESSION_KEY = 'wird_fcm_token_synced_v1';
+// آخر رمز جهاز حفظناه في Firestore (لمعرفة هل حذفه الـ Worker لأنه أصبح غير صالح)
+const WPN_LAST_SYNCED_KEY = 'wird_fcm_last_synced_token_v1';
 const TEST_NOTIFICATION_SENT_KEY = 'wird_test_notification_sent_v1';
 // عدد الإشعارات التي تُحمَّل في كل دفعة
 const NOTIFICATIONS_PAGE_SIZE = 15;
@@ -59,6 +62,23 @@ function writeOptOut(optOut: boolean): void {
     } else {
       localStorage.removeItem(WPN_OPT_OUT_KEY);
     }
+  } catch {
+    // تجاهل تعذر الكتابة في التخزين المحلي
+  }
+}
+
+function readLastSyncedToken(uid: string): string {
+  try {
+    return localStorage.getItem(`${WPN_LAST_SYNCED_KEY}:${uid}`) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeLastSyncedToken(uid: string, token: string): void {
+  try {
+    if (token) localStorage.setItem(`${WPN_LAST_SYNCED_KEY}:${uid}`, token);
+    else localStorage.removeItem(`${WPN_LAST_SYNCED_KEY}:${uid}`);
   } catch {
     // تجاهل تعذر الكتابة في التخزين المحلي
   }
@@ -270,7 +290,9 @@ export function useNotifications() {
     }
   }, [uid, role, userCircle, loadingMoreNotifications]);
 
-  // مزامنة رمز FCM بصمت مرة واحدة في الجلسة إذا كان الإذن ممنوحًا سابقًا (دعم تعدد الأجهزة دون قراءات إضافية)
+  // التحقق من ربط هذا الجهاز عند كل فتح للتطبيق (قراءة واحدة): إن لم يكن رمز الجهاز محفوظًا
+  // في push_tokens يُحفظ من جديد. وإن كان قد حُفظ سابقًا ثم حذفه الـ Worker لأن Google رفضته
+  // (Device unregistered)، يُنشأ رمز جديد تلقائيًا بدل إعادة حفظ الرمز الميت.
   useEffect(() => {
     if (!uid || !role || !isWpnActive || !hasVapidKey) {
       setTokenSyncChecked(false);
@@ -278,29 +300,31 @@ export function useNotifications() {
     }
     let active = true;
 
-    const sessionKey = `${WPN_SYNCED_SESSION_KEY}:${uid}`;
-    let cachedToken = '';
-    try {
-      cachedToken = sessionStorage.getItem(sessionKey) || '';
-    } catch {
-      cachedToken = '';
-    }
-    if (cachedToken) {
-      currentDeviceTokenRef.current = cachedToken;
-      setFcmTokenSaved(true);
-      setTokenSyncChecked(true);
-      return;
-    }
-
-    void refreshFcmTokenSilently().then(async (token) => {
+    void (async () => {
+      let token = await refreshFcmTokenSilently();
       if (!active) return;
       if (!token) {
         setFcmTokenSaved(false);
         setTokenSyncChecked(true);
         return;
       }
-      currentDeviceTokenRef.current = token;
       try {
+        const snap = await getDoc(doc(db, 'push_tokens', uid));
+        const data = (snap.exists() ? snap.data() : {}) as { enabled?: boolean; tokens?: unknown };
+        const savedTokens = Array.isArray(data.tokens) ? data.tokens : [];
+        if (savedTokens.includes(token) && data.enabled === true) {
+          currentDeviceTokenRef.current = token;
+          if (!active) return;
+          setFcmTokenSaved(true);
+          setTokenSyncChecked(true);
+          return;
+        }
+        if (!savedTokens.includes(token) && readLastSyncedToken(uid) === token) {
+          const fresh = await subscribeToWebPush({ forceNew: true });
+          if (fresh.token) token = fresh.token;
+        }
+        if (!active) return;
+        currentDeviceTokenRef.current = token;
         await setDoc(
           doc(db, 'push_tokens', uid),
           {
@@ -314,21 +338,17 @@ export function useNotifications() {
           },
           { merge: true },
         );
+        writeLastSyncedToken(uid, token);
         if (!active) return;
         setFcmTokenSaved(true);
         setTokenSyncChecked(true);
-        try {
-          sessionStorage.setItem(sessionKey, token);
-        } catch {
-          // تجاهل
-        }
       } catch (error) {
         if (!active) return;
         setFcmTokenSaved(false);
         setTokenSyncChecked(true);
         handleFirestoreError(error, OperationType.WRITE, `push_tokens/${uid}`);
       }
-    });
+    })();
 
     return () => {
       active = false;
@@ -365,55 +385,54 @@ export function useNotifications() {
     return notifications.filter((n) => n.senderId !== uid && !n.readBy.includes(uid)).length;
   }, [notifications, uid]);
 
-  const enableWpn = useCallback(async () => {
-    if (!uid || !role) return;
-    setWpnBusy(true);
-    setWpnFeedback(null);
-    try {
-      const result = await subscribeToWebPush();
-      setWpnStatus(result.status);
-      setWpnFeedback(result.message);
+  // تفعيل الإشعارات؛ ومع forceNew يُنشأ رمز جديد للجهاز (عند «ربط هذا الجهاز» لإصلاح رمز قديم)
+  const enableWpn = useCallback(
+    async (forceNew: boolean = false) => {
+      if (!uid || !role) return;
+      setWpnBusy(true);
+      setWpnFeedback(null);
+      try {
+        const result = await subscribeToWebPush({ forceNew: forceNew === true });
+        setWpnStatus(result.status);
+        setWpnFeedback(result.message);
 
-      if (result.status === 'granted') {
-        writeOptOut(false);
-        setOptedOut(false);
-        if (result.token) {
-          currentDeviceTokenRef.current = result.token;
-        }
-
-        let savedToFirestore = false;
-        try {
-          await setDoc(
-            doc(db, 'push_tokens', uid),
-            {
-              userId: uid,
-              role,
-              token: result.token || '',
-              ...(result.token ? { tokens: arrayUnion(result.token) } : {}),
-              enabled: true,
-              updatedAt: new Date().toISOString(),
-              userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 180) : '',
-            },
-            { merge: true },
-          );
-          savedToFirestore = Boolean(result.token);
+        if (result.status === 'granted') {
+          writeOptOut(false);
+          setOptedOut(false);
           if (result.token) {
-            try {
-              sessionStorage.setItem(`${WPN_SYNCED_SESSION_KEY}:${uid}`, result.token);
-            } catch {
-              // تجاهل
-            }
+            currentDeviceTokenRef.current = result.token;
           }
-        } catch (error) {
-          handleFirestoreError(error, OperationType.WRITE, `push_tokens/${uid}`);
+
+          let savedToFirestore = false;
+          try {
+            await setDoc(
+              doc(db, 'push_tokens', uid),
+              {
+                userId: uid,
+                role,
+                token: result.token || '',
+                ...(result.token ? { tokens: arrayUnion(result.token) } : {}),
+                enabled: true,
+                updatedAt: new Date().toISOString(),
+                userAgent:
+                  typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 180) : '',
+              },
+              { merge: true },
+            );
+            savedToFirestore = Boolean(result.token);
+            if (result.token) writeLastSyncedToken(uid, result.token);
+          } catch (error) {
+            handleFirestoreError(error, OperationType.WRITE, `push_tokens/${uid}`);
+          }
+          setFcmTokenSaved(savedToFirestore);
+          setTokenSyncChecked(true);
         }
-        setFcmTokenSaved(savedToFirestore);
-        setTokenSyncChecked(true);
+      } finally {
+        setWpnBusy(false);
       }
-    } finally {
-      setWpnBusy(false);
-    }
-  }, [uid, role]);
+    },
+    [uid, role],
+  );
 
   const disableWpn = useCallback(async () => {
     if (!uid || !role) return;
@@ -425,11 +444,7 @@ export function useNotifications() {
       setFcmTokenSaved(false);
       const tokenToRemove = currentDeviceTokenRef.current;
       currentDeviceTokenRef.current = '';
-      try {
-        sessionStorage.removeItem(`${WPN_SYNCED_SESSION_KEY}:${uid}`);
-      } catch {
-        // تجاهل
-      }
+      writeLastSyncedToken(uid, '');
       await setDoc(
         doc(db, 'push_tokens', uid),
         {
@@ -454,32 +469,45 @@ export function useNotifications() {
     if (hasSentTestNotification) return;
     const workerUrl = getPushWorkerUrl();
     if (workerUrl && uid && hasVapidKey) {
-      setWpnBusy(true);
-      try {
-        const res = await triggerWorkerWebPush({
+      const sendOnce = () =>
+        triggerWorkerWebPush({
           title: 'إشعار تجريبي من ورد',
           body: 'ستصلك تنبيهات الورد على جهازك بنجاح.',
           recipientId: uid,
           url: '/',
           tag: `wird-test-${Date.now()}`,
         });
-        if (res.ok && res.sent > 0) {
-          writeTestNotificationSent(uid);
-          setHasSentTestNotification(true);
-          setWpnFeedback('تم إرسال الإشعار التجريبي إلى جهازك بنجاح.');
-          return;
-        }
-        if (res.ok && res.total === 0) {
-          setWpnFeedback(
-            'لم يُحفظ رمز الإشعارات لهذا الجهاز بعد؛ أعد تحميل الصفحة أو تحقق من السماح بالإشعارات في المتصفح.',
-          );
-          return;
-        }
-        setWpnFeedback(`تعذر إرسال إشعار الهاتف (${res.error || 'فشل الإرسال'}).`);
-        return;
+      setWpnBusy(true);
+      let res: WorkerPushResult;
+      try {
+        res = await sendOnce();
       } finally {
         setWpnBusy(false);
       }
+      // رمز الجهاز قديم (رفضته Google) أو غير محفوظ: نربط الجهاز برمز جديد ثم نعيد المحاولة مرة واحدة
+      if (!(res.ok && res.sent > 0) && (res.total === 0 || isUnregisteredTokenError(res.error))) {
+        await enableWpn(true);
+        setWpnBusy(true);
+        try {
+          res = await sendOnce();
+        } finally {
+          setWpnBusy(false);
+        }
+      }
+      if (res.ok && res.sent > 0) {
+        writeTestNotificationSent(uid);
+        setHasSentTestNotification(true);
+        setWpnFeedback('تم إرسال الإشعار التجريبي إلى جهازك بنجاح.');
+        return;
+      }
+      if (res.ok && res.total === 0) {
+        setWpnFeedback(
+          'لم يُحفظ رمز الإشعارات لهذا الجهاز بعد؛ أعد تحميل الصفحة أو تحقق من السماح بالإشعارات في المتصفح.',
+        );
+        return;
+      }
+      setWpnFeedback(`تعذر إرسال إشعار الهاتف (${res.error || 'فشل الإرسال'}).`);
+      return;
     }
 
     const shown = await showLocalPushNotification(
@@ -497,7 +525,7 @@ export function useNotifications() {
           : 'ظهر تنبيه محلي على هذا المتصفح فقط؛ لربط الجهاز بالإشعارات البعيدة أضف VITE_FIREBASE_VAPID_KEY.'
         : 'تعذر عرض الإشعار؛ تأكد من السماح بالإشعارات في إعدادات المتصفح.',
     );
-  }, [uid, hasVapidKey, hasSentTestNotification]);
+  }, [uid, hasVapidKey, hasSentTestNotification, enableWpn]);
 
   const markAsRead = useCallback(
     async (notificationId: string) => {

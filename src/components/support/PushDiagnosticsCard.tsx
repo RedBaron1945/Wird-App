@@ -6,14 +6,36 @@
  */
 import { useState } from 'react';
 import { CheckCircle2, CircleAlert, Loader2, Stethoscope, XCircle } from 'lucide-react';
-import { collection, getDocs } from 'firebase/firestore';
+import { arrayUnion, collection, doc, getDocs, setDoc } from 'firebase/firestore';
 import { auth, db } from '../../firebase';
 import {
   checkPushWorkerHealth,
   getPushWorkerUrl,
   getWpnStatus,
+  isUnregisteredTokenError,
+  subscribeToWebPush,
   triggerWorkerWebPush,
 } from '../../services/webPush';
+
+// يربط جهاز الدعم الحالي برمز FCM جديد ويحفظه في push_tokens (لإصلاح رمز قديم)
+async function relinkThisDevice(uid: string): Promise<boolean> {
+  const result = await subscribeToWebPush({ forceNew: true });
+  if (!result.token) return false;
+  await setDoc(
+    doc(db, 'push_tokens', uid),
+    {
+      userId: uid,
+      role: 'support',
+      token: result.token,
+      tokens: arrayUnion(result.token),
+      enabled: true,
+      updatedAt: new Date().toISOString(),
+      userAgent: navigator.userAgent.slice(0, 180),
+    },
+    { merge: true },
+  );
+  return true;
+}
 
 type CheckState = 'ok' | 'fail' | 'warn';
 
@@ -121,13 +143,32 @@ export function PushDiagnosticsCard() {
       const uid = auth.currentUser?.uid || '';
       const permission = getWpnStatus();
       if (health.reachable && uid) {
-        const res = await triggerWorkerWebPush({
-          title: 'فحص إشعارات ورد',
-          body: 'إذا ظهر هذا الإشعار على جهازك فنظام الإشعارات يعمل.',
-          recipientId: uid,
-          url: '/',
-          tag: `wird-diag-${Date.now()}`,
-        });
+        const sendOnce = () =>
+          triggerWorkerWebPush({
+            title: 'فحص إشعارات ورد',
+            body: 'إذا ظهر هذا الإشعار على جهازك فنظام الإشعارات يعمل.',
+            recipientId: uid,
+            url: '/',
+            tag: `wird-diag-${Date.now()}`,
+          });
+        let res = await sendOnce();
+        // رمز الجهاز قديم (Device unregistered) أو غير محفوظ: يحذفه الـ Worker، ونربط هذا الجهاز برمز جديد ونعيد المحاولة
+        let relinked = false;
+        if (
+          !(res.ok && res.sent > 0) &&
+          permission === 'granted' &&
+          (res.total === 0 || isUnregisteredTokenError(res.error))
+        ) {
+          relinked = await relinkThisDevice(uid).catch(() => false);
+          if (relinked) res = await sendOnce();
+        }
+        if (relinked) {
+          out.push({
+            label: 'إعادة ربط هذا الجهاز',
+            state: 'ok',
+            detail: 'كان عنوان جهازك قديمًا ولم تعد Google تقبله، فحُذف وأُنشئ عنوان جديد تلقائيًا.',
+          });
+        }
         out.push({
           label: 'إرسال تجريبي إلى أجهزتك',
           state: res.ok && res.sent > 0 ? 'ok' : res.ok && res.total === 0 ? 'warn' : 'fail',
@@ -138,7 +179,9 @@ export function PushDiagnosticsCard() {
                 ? permission === 'granted'
                   ? 'لا يوجد جهاز مرتبط لحسابك؛ افتح الجرس واضغط «ربط هذا الجهاز».'
                   : 'لم تفعّل الإشعارات على هذا الجهاز؛ افتح الجرس واضغط «تفعيل الإشعارات».'
-                : `فشل الإرسال: ${res.error || 'خطأ غير معروف'}`,
+                : isUnregisteredTokenError(res.error)
+                  ? 'عنوان جهازك قديم ولم تعد Google تقبله (حُذف تلقائيًا). اسمح بالإشعارات في هذا المتصفح ثم أعد الفحص ليُربط من جديد.'
+                  : `فشل الإرسال: ${res.error || 'خطأ غير معروف'}`,
         });
       }
     } finally {
