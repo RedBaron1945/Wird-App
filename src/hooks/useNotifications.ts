@@ -41,6 +41,9 @@ import {
 const WPN_OPT_OUT_KEY = 'wird_wpn_opt_out_v1';
 // آخر رمز جهاز حفظناه في Firestore (لمعرفة هل حذفه الـ Worker لأنه أصبح غير صالح)
 const WPN_LAST_SYNCED_KEY = 'wird_fcm_last_synced_token_v1';
+// علامة لمرة واحدة لكل جهاز وحساب: تجديد رمز الجهاز فورًا عند أول فتح بعد هذا التحديث،
+// حتى لا يبقى رمز قديم رفضته Google محفوظًا وينتظر فشل إرسال لاكتشافه
+const WPN_FRESH_KEY = 'wird_fcm_fresh_v2';
 const TEST_NOTIFICATION_SENT_KEY = 'wird_test_notification_sent_v1';
 // عدد الإشعارات التي تُحمَّل في كل دفعة
 const NOTIFICATIONS_PAGE_SIZE = 15;
@@ -79,6 +82,22 @@ function writeLastSyncedToken(uid: string, token: string): void {
   try {
     if (token) localStorage.setItem(`${WPN_LAST_SYNCED_KEY}:${uid}`, token);
     else localStorage.removeItem(`${WPN_LAST_SYNCED_KEY}:${uid}`);
+  } catch {
+    // تجاهل تعذر الكتابة في التخزين المحلي
+  }
+}
+
+function readFreshDone(uid: string): boolean {
+  try {
+    return localStorage.getItem(`${WPN_FRESH_KEY}:${uid}`) === '1';
+  } catch {
+    return true;
+  }
+}
+
+function writeFreshDone(uid: string): void {
+  try {
+    localStorage.setItem(`${WPN_FRESH_KEY}:${uid}`, '1');
   } catch {
     // تجاهل تعذر الكتابة في التخزين المحلي
   }
@@ -290,9 +309,10 @@ export function useNotifications() {
     }
   }, [uid, role, userCircle, loadingMoreNotifications]);
 
-  // التحقق من ربط هذا الجهاز عند كل فتح للتطبيق (قراءة واحدة): إن لم يكن رمز الجهاز محفوظًا
-  // في push_tokens يُحفظ من جديد. وإن كان قد حُفظ سابقًا ثم حذفه الـ Worker لأن Google رفضته
-  // (Device unregistered)، يُنشأ رمز جديد تلقائيًا بدل إعادة حفظ الرمز الميت.
+  // ربط هذا الجهاز تلقائيًا عند كل فتح للتطبيق (دون انتظار ضغط زر): إن لم يكن رمز الجهاز محفوظًا
+  // في push_tokens يُحفظ من جديد، وإن فشل استخراجه بصمت يُنشأ اشتراك جديد فورًا. وإن كان قد حُفظ
+  // سابقًا ثم حذفه الـ Worker لأن Google رفضته (Device unregistered)، يُنشأ رمز جديد بدل الميت،
+  // وتُحذف رموز هذا الجهاز القديمة من المستند.
   useEffect(() => {
     if (!uid || !role || !isWpnActive || !hasVapidKey) {
       setTokenSyncChecked(false);
@@ -303,25 +323,48 @@ export function useNotifications() {
     void (async () => {
       let token = await refreshFcmTokenSilently();
       if (!active) return;
+      const lastSynced = readLastSyncedToken(uid);
+      const staleTokens = new Set<string>();
+
+      // ربط فوري دون ضغط أي زر:
+      // - إن فشل استخراج الرمز بصمت (والإذن ممنوح) نعيد المحاولة باشتراك جديد مباشرة
+      // - وعند أول فتح بعد التحديث يأخذ الجهاز رمزًا جديدًا مرة واحدة ويُحذف القديم
+      const needsFresh = !readFreshDone(uid);
+      if (!token || needsFresh) {
+        const fresh = await subscribeToWebPush({ forceNew: true });
+        if (!active) return;
+        if (fresh.token) {
+          if (token && token !== fresh.token) staleTokens.add(token);
+          token = fresh.token;
+          writeFreshDone(uid);
+        }
+      }
       if (!token) {
         setFcmTokenSaved(false);
         setTokenSyncChecked(true);
         return;
       }
+      if (lastSynced && lastSynced !== token) staleTokens.add(lastSynced);
+
       try {
         const snap = await getDoc(doc(db, 'push_tokens', uid));
         const data = (snap.exists() ? snap.data() : {}) as { enabled?: boolean; tokens?: unknown };
         const savedTokens = Array.isArray(data.tokens) ? data.tokens : [];
-        if (savedTokens.includes(token) && data.enabled === true) {
+        const savedStale = [...staleTokens].filter((t) => savedTokens.includes(t));
+        if (savedTokens.includes(token) && data.enabled === true && savedStale.length === 0) {
           currentDeviceTokenRef.current = token;
+          writeLastSyncedToken(uid, token);
           if (!active) return;
           setFcmTokenSaved(true);
           setTokenSyncChecked(true);
           return;
         }
-        if (!savedTokens.includes(token) && readLastSyncedToken(uid) === token) {
+        // الرمز حُفظ سابقًا ثم حذفه الـ Worker لأن Google رفضته: ننشئ رمزًا جديدًا بدل إعادة حفظ الميت
+        if (!savedTokens.includes(token) && lastSynced === token) {
           const fresh = await subscribeToWebPush({ forceNew: true });
-          if (fresh.token) token = fresh.token;
+          if (fresh.token && fresh.token !== token) {
+            token = fresh.token;
+          }
         }
         if (!active) return;
         currentDeviceTokenRef.current = token;
@@ -338,6 +381,15 @@ export function useNotifications() {
           },
           { merge: true },
         );
+        const toRemove = savedStale.filter((t) => t !== token);
+        if (toRemove.length > 0) {
+          // حذف رموز هذا الجهاز القديمة (لا يمكن arrayUnion و arrayRemove على الحقل نفسه في كتابة واحدة)
+          await setDoc(
+            doc(db, 'push_tokens', uid),
+            { tokens: arrayRemove(...toRemove) },
+            { merge: true },
+          );
+        }
         writeLastSyncedToken(uid, token);
         if (!active) return;
         setFcmTokenSaved(true);
