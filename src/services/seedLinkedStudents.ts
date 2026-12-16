@@ -17,8 +17,16 @@ import { CircleRecord, StudentProfile } from '../types';
 const migratedTargetStudentIds = new Set<string>();
 
 // علامة في Firestore وأخرى محلية تدلّان على أن الإضافة الأولية تمت، فلا تتكرر
-const SEED_DOC_ID = 'linked_students_seed_takween_v1';
+export const SEED_DOC_ID = 'linked_students_seed_takween_v1';
 const LOCAL_SEED_KEY = 'wird_linked_students_seed_takween_v1';
+
+export function markLinkedStudentsSeedDoneLocal(): void {
+  try {
+    window.localStorage.setItem(LOCAL_SEED_KEY, 'done');
+  } catch {
+    // تجاهل تعذّر الوصول إلى localStorage
+  }
+}
 
 /**
  * يضيف الطلاب المرتبطين الناقصين إلى Firestore مرة واحدة فقط (للدعم الفني أو المشرف).
@@ -31,15 +39,13 @@ export async function seedMissingLinkedStudentsOnce(options: {
 }): Promise<StudentProfile[]> {
   const { role, existingStudentIds, existingCircles } = options;
 
-  const missingStudents = Object.values(LINKED_STUDENTS).filter(
-    (student) => !existingStudentIds.has(student.id),
-  );
-  const needsCircle =
-    role === 'support' &&
-    Array.isArray(existingCircles) &&
-    !existingCircles.some((c) => c.name.trim() === TAKWEEN_NASEEM_CIRCLE);
+  // لا يعيد المشرف أو الدعم إنشاء طلاب حُذفوا مسبقًا طالما القاعدة تحتوي على طلاب بالفعل
+  if (role !== 'support') {
+    return [];
+  }
 
-  if (missingStudents.length === 0 && !needsCircle) {
+  if (existingStudentIds.size > 0) {
+    markLinkedStudentsSeedDoneLocal();
     return [];
   }
 
@@ -55,15 +61,23 @@ export async function seedMissingLinkedStudentsOnce(options: {
   try {
     const seedSnap = await getDoc(doc(db, 'settings', SEED_DOC_ID));
     if (seedSnap.exists()) {
-      try {
-        window.localStorage.setItem(LOCAL_SEED_KEY, 'done');
-      } catch {
-        // تجاهل
-      }
+      markLinkedStudentsSeedDoneLocal();
       return [];
     }
   } catch {
-    // في حال تعذّر القراءة نتابع بأمان فقط إن وُجدت حسابات ناقصة
+    // إذا تعذر التحقق من مستند التهيئة لا نغامر بإعادة إنشاء طلاب محذوفين
+    return [];
+  }
+
+  const missingStudents = Object.values(LINKED_STUDENTS).filter(
+    (student) => !existingStudentIds.has(student.id),
+  );
+  const needsCircle =
+    Array.isArray(existingCircles) &&
+    !existingCircles.some((c) => c.name.trim() === TAKWEEN_NASEEM_CIRCLE);
+
+  if (missingStudents.length === 0 && !needsCircle) {
+    return [];
   }
 
   try {
@@ -97,21 +111,14 @@ export async function seedMissingLinkedStudentsOnce(options: {
       );
     }
 
-    if (role === 'support') {
-      batch.set(doc(db, 'settings', SEED_DOC_ID), {
-        seededAt: new Date().toISOString(),
-        circle: TAKWEEN_NASEEM_CIRCLE,
-        count: Object.keys(LINKED_STUDENTS).length,
-      });
-    }
+    batch.set(doc(db, 'settings', SEED_DOC_ID), {
+      seededAt: new Date().toISOString(),
+      circle: TAKWEEN_NASEEM_CIRCLE,
+      count: Object.keys(LINKED_STUDENTS).length,
+    });
 
     await batch.commit();
-
-    try {
-      window.localStorage.setItem(LOCAL_SEED_KEY, 'done');
-    } catch {
-      // تجاهل
-    }
+    markLinkedStudentsSeedDoneLocal();
 
     return missingStudents;
   } catch {

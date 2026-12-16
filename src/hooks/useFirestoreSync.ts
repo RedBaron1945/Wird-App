@@ -14,17 +14,14 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import { LINKED_STUDENTS, UNIFIED_TARGET_POLICY_VERSION } from '../data/linkedAccounts';
+import { UNIFIED_TARGET_POLICY_VERSION } from '../data/linkedAccounts';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   cleanupEmptyWirdEntryDoc,
   cleanupLegacyStudentDoc,
   sanitizeWirdEntryForFirestore,
 } from '../services/firestoreCleanup';
-import {
-  migrateStudentTargetsIfNeeded,
-  seedMissingLinkedStudentsOnce,
-} from '../services/seedLinkedStudents';
+import { migrateStudentTargetsIfNeeded } from '../services/seedLinkedStudents';
 import {
   addPendingEntryId,
   loadCachedEntries,
@@ -41,12 +38,17 @@ import {
   LateExceptionRecord,
   StudentProfile,
   StudentTarget,
+  SupervisorProfile,
   WeeklyDeadlineSettings,
 } from '../types';
 import { subscribeActiveLateExceptions } from '../services/lateExceptions';
 import { DEFAULT_WEEKLY_DEADLINE, normalizeWeeklyDeadlineSettings } from '../utils/wirdDeadline';
 import { formatDateISO, getRelativeDateISO, parseISODate } from '../utils/wirdFormat';
-import { normalizeStudentDoc, normalizeWirdEntryDoc } from '../utils/wirdNormalizers';
+import {
+  normalizeStudentDoc,
+  normalizeSupervisorDoc,
+  normalizeWirdEntryDoc,
+} from '../utils/wirdNormalizers';
 import { getEntryTotalPages } from '../utils/wirdStats';
 import { ensureLinkedAccountsInFirestore } from './useAuthSession';
 
@@ -143,6 +145,7 @@ async function flushPendingEntriesToFirestore(
 // الدوال التي تستخدمها اشتراكات المزامنة لتحديث حالة الواجهة
 interface SyncCallbacks {
   setStudents: React.Dispatch<React.SetStateAction<StudentProfile[]>>;
+  setSyncedSupervisor: React.Dispatch<React.SetStateAction<SupervisorProfile | null>>;
   setEntries: React.Dispatch<React.SetStateAction<DailyWirdEntry[]>>;
   clearWarning: () => void;
   onError: (error: Error) => void;
@@ -160,16 +163,15 @@ function subscribeStudentSync(
     doc(db, 'students', studentId),
     (docSnap) => {
       clearWarning();
-      if (!docSnap.exists()) return;
+      if (!docSnap.exists()) {
+        setStudents((prev) => prev.filter((student) => student.id !== studentId));
+        return;
+      }
       const rawData = docSnap.data() as Record<string, unknown>;
       void cleanupLegacyStudentDoc(docSnap.id, rawData);
       void migrateStudentTargetsIfNeeded([{ id: docSnap.id, rawData }]);
       const normalized = normalizeStudentDoc(docSnap.id, rawData, email);
-      setStudents((prev) => {
-        const byId = new Map(prev.map((student) => [student.id, student]));
-        byId.set(studentId, normalized);
-        return Array.from(byId.values());
-      });
+      setStudents([normalized]);
     },
     onError,
   );
@@ -201,19 +203,36 @@ function subscribeStudentSync(
 
 // مزامنة المشرف: يحمّل قائمة الطلاب ويستمع لسجلات كل الطلاب في الفترة الأخيرة
 function subscribeSupervisorSync(
+  supervisorId: string,
+  supervisorEmail: string,
   sinceDateISO: string,
-  { setStudents, setEntries, clearWarning, onError, onEntriesSnapshot }: SyncCallbacks,
+  {
+    setStudents,
+    setSyncedSupervisor,
+    setEntries,
+    clearWarning,
+    onError,
+    onEntriesSnapshot,
+  }: SyncCallbacks,
 ) {
-  // تحميل قائمة الطلاب مرة واحدة عند الفتح لتقليل القراءات المستمرة
-  void getDocs(collection(db, 'students'))
-    .then(async (snapshot) => {
-      clearWarning();
-      const existingIds = new Set(snapshot.docs.map((d) => d.id));
-      const newlySeeded = await seedMissingLinkedStudentsOnce({
-        role: 'supervisor',
-        existingStudentIds: existingIds,
-      });
+  // مزامنة ملف المشرف نفسه لحظيًا حتى ينعكس أي تعديل على حلقته أو اسمه من الدعم الفني فورًا
+  const unsubSupervisorDoc = onSnapshot(
+    doc(db, 'supervisors', supervisorId),
+    (docSnap) => {
+      if (!docSnap.exists()) return;
+      const rawData = docSnap.data() as Record<string, unknown>;
+      setSyncedSupervisor(normalizeSupervisorDoc(docSnap.id, rawData, supervisorEmail));
+    },
+    () => {
+      // تجاهل بهدوء إذا لم يتوفر مستند المشرف
+    },
+  );
 
+  // مزامنة قائمة الطلاب الحقيقية من Firestore لحظيًا (الاستبدال الكامل يمنع بقاء أي حساب محذوف في الكاش)
+  const unsubStudents = onSnapshot(
+    collection(db, 'students'),
+    (snapshot) => {
+      clearWarning();
       void migrateStudentTargetsIfNeeded(
         snapshot.docs.map((d) => ({
           id: d.id,
@@ -221,20 +240,20 @@ function subscribeSupervisorSync(
         })),
       );
 
-      setStudents((prev) => {
-        const byId = new Map(prev.map((student) => [student.id, student]));
-        for (const seeded of newlySeeded) {
-          if (!byId.has(seeded.id)) byId.set(seeded.id, seeded);
-        }
-        for (const d of snapshot.docs) {
-          const rawData = d.data() as Record<string, unknown>;
-          void cleanupLegacyStudentDoc(d.id, rawData);
-          byId.set(d.id, normalizeStudentDoc(d.id, rawData, (rawData.email as string) || ''));
-        }
-        return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+      const liveStudents: StudentProfile[] = snapshot.docs.map((d) => {
+        const rawData = d.data() as Record<string, unknown>;
+        void cleanupLegacyStudentDoc(d.id, rawData);
+        return normalizeStudentDoc(
+          d.id,
+          rawData,
+          typeof rawData.email === 'string' ? rawData.email : '',
+        );
       });
-    })
-    .catch((err) => onError(err as Error));
+
+      setStudents(liveStudents.sort((a, b) => a.name.localeCompare(b.name, 'ar')));
+    },
+    onError,
+  );
 
   // مزامنة سجلات الورد لآخر 14 يومًا فقط بدل تحميل كامل تاريخ القاعدة
   const recentEntriesQuery = query(
@@ -259,6 +278,8 @@ function subscribeSupervisorSync(
   );
 
   return () => {
+    unsubSupervisorDoc();
+    unsubStudents();
     unsubEntries();
   };
 }
@@ -276,6 +297,7 @@ function subtractDaysFromISO(dateISO: string, days: number): string {
  */
 export function useFirestoreSync(currentUser: AuthUser | null) {
   const [students, setStudents] = useState<StudentProfile[]>(loadCachedStudents);
+  const [syncedSupervisor, setSyncedSupervisor] = useState<SupervisorProfile | null>(null);
   const [entries, setEntries] = useState<DailyWirdEntry[]>(loadCachedEntries);
   const [deadlineSettings, setDeadlineSettings] =
     useState<WeeklyDeadlineSettings>(DEFAULT_WEEKLY_DEADLINE);
@@ -311,7 +333,15 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
 
   // بدء الاشتراك في المزامنة حسب دور المستخدم، وإلغاؤه عند الخروج
   useEffect(() => {
-    if (!currentUser || currentUser.role === 'support') return;
+    if (!currentUser) {
+      setSyncedSupervisor(null);
+      setStudents([]);
+      return;
+    }
+    if (currentUser.role === 'support') {
+      setSyncedSupervisor(null);
+      return;
+    }
 
     let active = true;
     const { role, profile } = currentUser;
@@ -341,6 +371,7 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
 
     const callbacks: SyncCallbacks = {
       setStudents,
+      setSyncedSupervisor,
       setEntries,
       clearWarning,
       onError: (error: Error) => {
@@ -365,7 +396,7 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
     const unsubscribe =
       role === 'student'
         ? subscribeStudentSync(profile.id, profile.email, sinceDateISO, callbacks)
-        : subscribeSupervisorSync(sinceDateISO, callbacks);
+        : subscribeSupervisorSync(profile.id, profile.email, sinceDateISO, callbacks);
 
     return () => {
       active = false;
@@ -498,7 +529,6 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
       target: StudentTarget,
       options?: { effectiveDate?: string; clearPending?: boolean },
     ) => {
-      const linked = LINKED_STUDENTS[studentId];
       const effectiveDate = options?.effectiveDate;
       const clearPending = options?.clearPending;
 
@@ -529,7 +559,6 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
       const path = `students/${studentId}`;
       try {
         const docPayload: Record<string, unknown> = {
-          ...(linked ? { id: studentId, name: linked.name, role: 'student' } : {}),
           currentSurah: deleteField(),
           targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
         };
@@ -562,6 +591,7 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
 
   return {
     students,
+    syncedSupervisor,
     entries,
     deadlineSettings,
     lateExceptions,

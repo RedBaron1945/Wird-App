@@ -118,27 +118,17 @@ export async function ensureLinkedAccountsInFirestore(
       const studentRef = doc(db, 'students', activeUid);
       const studentSnap = await getDoc(studentRef);
 
-      if (!studentSnap.exists()) {
-        await setDoc(studentRef, {
-          id: activeUid,
-          name: linkedStudent.name,
-          email: activeEmail || linkedStudent.email,
-          circle: linkedStudent.circle,
-          target: linkedStudent.target,
-          targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
-          role: 'student',
-        });
-      } else {
+      // إذا حذف الدعم الفني مستند الطالب من Firestore لا نعيد إنشاءه تلقائيًا
+      if (studentSnap.exists()) {
         const studentData = studentSnap.data() as Record<string, unknown>;
         await cleanupLegacyStudentDoc(activeUid, studentData);
 
         const currentName = typeof studentData.name === 'string' ? studentData.name.trim() : '';
-        const currentCircle =
-          typeof studentData.circle === 'string' ? studentData.circle.trim() : '';
+        const hasCircleField = typeof studentData.circle === 'string';
         const updates: Record<string, unknown> = {};
 
         if (!currentName) updates.name = linkedStudent.name;
-        if (!currentCircle && linkedStudent.circle) {
+        if (!hasCircleField && linkedStudent.circle) {
           updates.circle = linkedStudent.circle;
         }
         if (activeEmail && studentData.email !== activeEmail) {
@@ -176,47 +166,10 @@ async function fetchDocSafely(collectionName: string, uid: string) {
 }
 
 /**
- * يتعامل مع الحسابات «المرتبطة» المعروفة مسبقًا في src/data/linkedAccounts.ts:
- * الدعم الفني، المشرف الأساسي، والطلاب المسجّلون في LINKED_STUDENTS.
- * يرجع null إذا لم يكن المستخدم منهم، فنبحث عنه بعدها في Firestore.
- */
-async function resolveLinkedAccountUser(uid: string, email: string): Promise<AuthUser | null> {
-  if (uid === SUPPORT_UID) {
-    return {
-      role: 'support',
-      profile: {
-        ...LINKED_SUPPORT_PROFILE,
-        email: email || LINKED_SUPPORT_PROFILE.email,
-      },
-    };
-  }
-
-  if (uid === SUPERVISOR_UID) {
-    await ensureLinkedAccountsInFirestore(uid, email);
-    const supSnap = await fetchDocSafely('supervisors', uid);
-    const profile = supSnap?.exists()
-      ? normalizeSupervisorDoc(uid, supSnap.data(), email)
-      : { ...LINKED_SUPERVISORS[SUPERVISOR_UID], email };
-    return { role: 'supervisor', profile };
-  }
-
-  const linkedStudent = LINKED_STUDENTS[uid];
-  if (linkedStudent) {
-    await ensureLinkedAccountsInFirestore(uid, email);
-    const studentSnap = await fetchDocSafely('students', uid);
-    const profile = studentSnap?.exists()
-      ? normalizeStudentDoc(uid, studentSnap.data(), email)
-      : { ...linkedStudent, email };
-    return { role: 'student', profile };
-  }
-
-  return null;
-}
-
-/**
  * يحدد دور المستخدم بعد تسجيل الدخول بهذا الترتيب:
- * 1) الحسابات المرتبطة  2) مجموعة supervisors  3) مجموعة students  4) مجموعة users القديمة.
- * إن لم يوجد في أي منها يُعامل كطالب جديد. ويرجع أيضًا هل الحساب معطَّل أم لا.
+ * 1) الدعم الفني والمشرف الأساسي  2) مجموعة supervisors  3) مجموعة students  4) مجموعة users القديمة.
+ * إن نجحت القراءة ولم يوجد في أي منها فالحساب محذوف من الدعم الفني (لا يُعاد إنشاؤه).
+ * وإن تعذّرت القراءة مؤقتًا يُستخدم ملف الطالب المرتبط إن وُجد. ويرجع أيضًا هل الحساب معطَّل أم لا.
  */
 async function resolveAuthUserFromFirestore(
   fbUser: FirebaseUser,
@@ -242,10 +195,29 @@ async function resolveAuthUserFromFirestore(
     };
   }
 
-  const linkedUser = await resolveLinkedAccountUser(uid, email);
-  if (linkedUser) {
-    const disabled = linkedUser.role !== 'support' && Boolean(linkedUser.profile.disabled);
-    return { user: linkedUser, disabled };
+  if (uid === SUPPORT_UID) {
+    return {
+      user: {
+        role: 'support',
+        profile: {
+          ...LINKED_SUPPORT_PROFILE,
+          email: email || LINKED_SUPPORT_PROFILE.email,
+        },
+      },
+      disabled: false,
+    };
+  }
+
+  if (uid === SUPERVISOR_UID) {
+    await ensureLinkedAccountsInFirestore(uid, email);
+    const supSnap = await fetchDocSafely('supervisors', uid);
+    const profile = supSnap?.exists()
+      ? normalizeSupervisorDoc(uid, supSnap.data(), email)
+      : { ...LINKED_SUPERVISORS[SUPERVISOR_UID], email };
+    return {
+      user: { role: 'supervisor', profile },
+      disabled: Boolean(profile.disabled),
+    };
   }
 
   const [supSnap, studentSnap, userSnap] = await Promise.all([
@@ -291,12 +263,34 @@ async function resolveAuthUserFromFirestore(
     };
   }
 
+  // إذا نجحت القراءة من Firestore ولم يُعثر على أي مستند فهذا يعني أن الحساب محذوف من الدعم الفني
+  const allChecksSucceeded = supSnap !== null && studentSnap !== null && userSnap !== null;
+  if (allChecksSucceeded) {
+    return {
+      user: {
+        role: 'student',
+        profile: normalizeStudentDoc(uid, { name: '', email, circle: '' }, email),
+      },
+      disabled: true,
+      notice: REMOVED_ACCOUNT_MESSAGE,
+    };
+  }
+
+  // في حالة تعذر الوصول المؤقت لـ Firestore فقط نعود للملف المرتبط مؤقتًا
+  const linkedStudent = LINKED_STUDENTS[uid];
+  if (linkedStudent) {
+    return {
+      user: { role: 'student', profile: { ...linkedStudent, email } },
+      disabled: false,
+    };
+  }
+
   return {
     user: {
       role: 'student',
       profile: normalizeStudentDoc(
         uid,
-        { name: fbUser.displayName || email.split('@')[0] || 'طالب', email },
+        { name: fbUser.displayName || email.split('@')[0] || 'طالب', email, circle: '' },
         email,
       ),
     },

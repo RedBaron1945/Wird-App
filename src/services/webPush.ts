@@ -85,14 +85,87 @@ async function waitForActiveWorker(
   return registration;
 }
 
+/** خطأ انتهاء المهلة: خطوة في التفعيل لم تستجب (بدل أن يبقى «جاري التفعيل» معلقًا بلا نهاية) */
+export class WpnTimeoutError extends Error {
+  step: 'permission' | 'worker' | 'token' | 'save';
+  constructor(step: WpnTimeoutError['step']) {
+    super(`timeout:${step}`);
+    this.step = step;
+  }
+}
+
+/** ينتظر الوعد مدة أقصاها ms، وإلا يرمي WpnTimeoutError */
+export function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  step: WpnTimeoutError['step'],
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new WpnTimeoutError(step)), ms);
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        window.clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+/** متصفح داخل تطبيق (واتساب، إنستغرام، تيليجرام...) لا يدعم إشعارات الويب */
+export function isInAppBrowser(): boolean {
+  if (typeof navigator === 'undefined' || isStandalonePWA()) return false;
+  return /FBAN|FBAV|Instagram|WhatsApp|Telegram|Snapchat|BytedanceWebview|TikTok|musical_ly|MicroMessenger|Line\/|Twitter|;\s*wv\)/i.test(
+    navigator.userAgent || '',
+  );
+}
+
+/**
+ * يطلب إذن الإشعارات ويدعم المتصفحات القديمة التي ترجع النتيجة عبر callback بدل Promise.
+ * إن كان المستخدم قد قرر مسبقًا (سماح أو حظر) يرجع القرار فورًا دون نافذة.
+ */
+function requestNotificationPermission(): Promise<NotificationPermission> {
+  if (typeof Notification === 'undefined') return Promise.resolve('denied');
+  if (Notification.permission === 'granted' || Notification.permission === 'denied') {
+    return Promise.resolve(Notification.permission);
+  }
+  return new Promise<NotificationPermission>((resolve, reject) => {
+    try {
+      const maybePromise = Notification.requestPermission((legacyResult) => resolve(legacyResult));
+      if (maybePromise && typeof maybePromise.then === 'function') {
+        maybePromise.then(resolve, reject);
+      }
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+const IN_APP_BROWSER_MESSAGE =
+  'يبدو أنك فتحت الرابط من داخل تطبيق (مثل واتساب أو تيليجرام أو إنستغرام). هذه المتصفحات الداخلية لا تدعم الإشعارات: افتح الموقع في Chrome (أندرويد) أو Safari (آيفون) ثم فعّل الإشعارات.';
+
+const PERMISSION_TIMEOUT_MESSAGE =
+  'لم يظهر طلب إذن الإشعارات أو لم تتم الإجابة عليه. إن فتحت الرابط من داخل تطبيق فافتحه في Chrome أو Safari، ثم اضغط «تفعيل الإشعارات» مرة أخرى.';
+
+const TOKEN_TIMEOUT_MESSAGE =
+  'خدمة الإشعارات في هذا الهاتف لم تستجب. الأسباب الشائعة: هاتف بدون خدمات Google (مثل بعض هواتف هواوي)، أو متصفح Brave، أو VPN أو مانع إعلانات، أو اتصال إنترنت ضعيف. جرّب متصفح Chrome مع اتصال جيد ثم اضغط «ربط هذا الجهاز».';
+
+const PUSH_SERVICE_BLOCKED_MESSAGE =
+  'تعذر ربط هذا المتصفح بخدمة الإشعارات (قد يحظرها المتصفح أو VPN أو مانع الإعلانات، كما في متصفح Brave). جرّب متصفح Chrome أو Safari.';
+
 export async function registerPushServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
     return null;
   }
   try {
-    const registration = await navigator.serviceWorker.register(PUSH_SW_PATH, {
-      scope: PUSH_SW_SCOPE,
-    });
+    const registration = await withTimeout(
+      navigator.serviceWorker.register(PUSH_SW_PATH, { scope: PUSH_SW_SCOPE }),
+      15000,
+      'worker',
+    );
     return await waitForActiveWorker(registration);
   } catch {
     return null;
@@ -157,16 +230,17 @@ export async function refreshFcmTokenSilently(): Promise<string | null> {
   if (!vapidKey) return null;
 
   try {
-    const supported = await isMessagingSupported();
+    const supported = await withTimeout(isMessagingSupported(), 10000, 'token');
     if (!supported) return null;
     const registration = await registerPushServiceWorker();
     if (!registration) return null;
 
     const messaging = getMessaging(app);
-    const token = await getToken(messaging, {
-      vapidKey,
-      serviceWorkerRegistration: registration,
-    });
+    const token = await withTimeout(
+      getToken(messaging, { vapidKey, serviceWorkerRegistration: registration }),
+      25000,
+      'token',
+    );
     return token || null;
   } catch {
     return null;
@@ -201,6 +275,11 @@ export async function subscribeToWebPush(
     };
   }
 
+  // المتصفح الداخلي لا يدعم الإشعارات (إلا إن كان الإذن ممنوحًا مسبقًا فنكمل)
+  if (isInAppBrowser() && initialStatus !== 'granted') {
+    return { status: 'unsupported', token: null, fcmReady: false, message: IN_APP_BROWSER_MESSAGE };
+  }
+
   const isInIframe = (() => {
     try {
       return window.self !== window.top;
@@ -209,7 +288,27 @@ export async function subscribeToWebPush(
     }
   })();
 
-  const permission = await Notification.requestPermission();
+  let permission: NotificationPermission;
+  try {
+    // بعض المتصفحات لا تُظهر نافذة الإذن ولا تُرجع أي رد، فنضع حدًّا للانتظار
+    permission = await withTimeout(requestNotificationPermission(), 30000, 'permission');
+  } catch (err) {
+    // ربما ضغط المستخدم «سماح» دون أن يصل الرد، فنتحقق من الحالة الفعلية
+    const current = getWpnStatus();
+    if (current === 'granted') {
+      permission = 'granted';
+    } else {
+      return {
+        status: current,
+        token: null,
+        fcmReady: false,
+        message:
+          err instanceof WpnTimeoutError
+            ? PERMISSION_TIMEOUT_MESSAGE
+            : 'تعذر طلب إذن الإشعارات من هذا المتصفح. جرّب فتح المنصة عبر Chrome أو Safari ثم أعد المحاولة.',
+      };
+    }
+  }
   if (permission !== 'granted') {
     if (isInIframe) {
       return {
@@ -245,30 +344,45 @@ export async function subscribeToWebPush(
   }
 
   try {
-    const supported = await isMessagingSupported();
-    if (!supported || !registration) {
+    if (!registration) {
       return {
         status: 'granted',
         token: null,
         fcmReady: false,
-        message: 'تم تفعيل إشعارات المتصفح المحلية بنجاح.',
+        message:
+          'تم منح الإذن، لكن تعذر تشغيل خدمة الإشعارات في الخلفية. تحقق من اتصال الإنترنت وأعد تحميل الصفحة ثم اضغط «ربط هذا الجهاز».',
+      };
+    }
+    const supported = await withTimeout(isMessagingSupported(), 10000, 'token').catch(() => false);
+    if (!supported) {
+      return {
+        status: 'granted',
+        token: null,
+        fcmReady: false,
+        message:
+          'هذا المتصفح لا يدعم إشعارات الخلفية الفورية. يُنصح باستخدام Chrome على أندرويد أو Safari بعد إضافة التطبيق للشاشة الرئيسية على آيفون.',
       };
     }
 
     if (options.forceNew) {
       try {
-        const existing = await registration.pushManager.getSubscription();
-        if (existing) await existing.unsubscribe();
+        const existing = await withTimeout(
+          registration.pushManager.getSubscription(),
+          8000,
+          'token',
+        );
+        if (existing) await withTimeout(existing.unsubscribe(), 8000, 'token');
       } catch {
         // تجاهل: سيُنشأ اشتراك جديد على أي حال
       }
     }
 
     const messaging = getMessaging(app);
-    const token = await getToken(messaging, {
-      vapidKey,
-      serviceWorkerRegistration: registration,
-    });
+    const token = await withTimeout(
+      getToken(messaging, { vapidKey, serviceWorkerRegistration: registration }),
+      25000,
+      'token',
+    );
 
     return {
       status: 'granted',
@@ -276,10 +390,21 @@ export async function subscribeToWebPush(
       fcmReady: Boolean(token),
       message: token
         ? 'تم تفعيل الإشعارات وربط الجهاز بنجاح لاستقبال التنبيهات حتى عند إغلاق التطبيق.'
-        : 'تم منح إذن الإشعارات، ولكن تعذر استخراج رمز الجهاز حاليًا.',
+        : 'تم منح إذن الإشعارات، ولكن تعذر استخراج رمز الجهاز حاليًا. أعد المحاولة بعد لحظات.',
     };
   } catch (err) {
+    if (err instanceof WpnTimeoutError) {
+      return { status: 'granted', token: null, fcmReady: false, message: TOKEN_TIMEOUT_MESSAGE };
+    }
     const reason = err instanceof Error ? err.message : '';
+    if (/push service error|Registration failed|AbortError|NotAllowedError/i.test(reason)) {
+      return {
+        status: 'granted',
+        token: null,
+        fcmReady: false,
+        message: PUSH_SERVICE_BLOCKED_MESSAGE,
+      };
+    }
     return {
       status: 'granted',
       token: null,

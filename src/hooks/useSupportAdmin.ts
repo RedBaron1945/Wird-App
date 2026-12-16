@@ -30,7 +30,9 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { sanitizeWirdEntryForFirestore } from '../services/firestoreCleanup';
 import {
+  markLinkedStudentsSeedDoneLocal,
   migrateStudentTargetsIfNeeded,
+  SEED_DOC_ID,
   seedMissingLinkedStudentsOnce,
 } from '../services/seedLinkedStudents';
 import {
@@ -170,19 +172,21 @@ export function useSupportAdmin() {
 
         const hasOldSupervisor = loadedSupervisors.some((s) => s.id === DEPRECATED_SUPERVISOR_UID);
         const hasNewSupervisor = loadedSupervisors.some((s) => s.id === SUPERVISOR_UID);
+        const shouldEnsureNewSupervisor =
+          !hasNewSupervisor && (hasOldSupervisor || loadedSupervisors.length === 0);
         const circlesToMigrate = loadedCircles.filter(
-          (c) =>
-            c.supervisorId === DEPRECATED_SUPERVISOR_UID ||
-            (c.name.trim() === TAKWEEN_NASEEM_CIRCLE && !c.supervisorId),
+          (c) => c.supervisorId === DEPRECATED_SUPERVISOR_UID,
         );
 
-        if (hasOldSupervisor || circlesToMigrate.length > 0 || !hasNewSupervisor) {
+        if (hasOldSupervisor || circlesToMigrate.length > 0 || shouldEnsureNewSupervisor) {
           const cleanupBatch = writeBatch(db);
-          cleanupBatch.delete(doc(db, 'supervisors', DEPRECATED_SUPERVISOR_UID));
-          cleanupBatch.delete(doc(db, 'users', DEPRECATED_SUPERVISOR_UID));
-          cleanupBatch.delete(doc(db, 'push_tokens', DEPRECATED_SUPERVISOR_UID));
+          if (hasOldSupervisor) {
+            cleanupBatch.delete(doc(db, 'supervisors', DEPRECATED_SUPERVISOR_UID));
+            cleanupBatch.delete(doc(db, 'users', DEPRECATED_SUPERVISOR_UID));
+            cleanupBatch.delete(doc(db, 'push_tokens', DEPRECATED_SUPERVISOR_UID));
+          }
 
-          if (!hasNewSupervisor) {
+          if (shouldEnsureNewSupervisor) {
             const linkedSup = LINKED_SUPERVISORS[SUPERVISOR_UID];
             const supPayload = {
               id: SUPERVISOR_UID,
@@ -214,10 +218,7 @@ export function useSupportAdmin() {
         }
 
         const mergedCircles = loadedCircles.map((c) =>
-          c.supervisorId === DEPRECATED_SUPERVISOR_UID ||
-          (c.name.trim() === TAKWEEN_NASEEM_CIRCLE && !c.supervisorId)
-            ? { ...c, supervisorId: SUPERVISOR_UID }
-            : c,
+          c.supervisorId === DEPRECATED_SUPERVISOR_UID ? { ...c, supervisorId: SUPERVISOR_UID } : c,
         );
         if (
           newlySeeded.length > 0 &&
@@ -234,7 +235,7 @@ export function useSupportAdmin() {
         const cleanedSupervisors = loadedSupervisors.filter(
           (s) => s.id !== DEPRECATED_SUPERVISOR_UID,
         );
-        if (!cleanedSupervisors.some((s) => s.id === SUPERVISOR_UID)) {
+        if (shouldEnsureNewSupervisor) {
           cleanedSupervisors.push({ ...LINKED_SUPERVISORS[SUPERVISOR_UID] });
         }
 
@@ -541,6 +542,14 @@ export function useSupportAdmin() {
       baseBatch.delete(doc(db, col, cleanUid));
       baseBatch.delete(doc(db, 'users', cleanUid));
       baseBatch.delete(doc(db, 'push_tokens', cleanUid));
+      baseBatch.set(
+        doc(db, 'settings', SEED_DOC_ID),
+        {
+          seededAt: new Date().toISOString(),
+          lockedAfterDelete: true,
+        },
+        { merge: true },
+      );
 
       if (role === 'supervisor') {
         for (const circle of circles) {
@@ -552,6 +561,7 @@ export function useSupportAdmin() {
 
       try {
         await baseBatch.commit();
+        markLinkedStudentsSeedDoneLocal();
 
         if (role === 'student' && deleteEntries) {
           // جلب سجلات هذا الطالب فقط عبر الفهرس الأساسي قبل الحذف لضمان الحذف الكامل

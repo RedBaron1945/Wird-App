@@ -34,7 +34,9 @@ import {
   showLocalPushNotification,
   subscribeToWebPush,
   triggerWorkerWebPush,
+  withTimeout,
   WorkerPushResult,
+  WpnTimeoutError,
 } from '../services/webPush';
 
 // مفاتيح التخزين المحلي: إلغاء المستخدم للإشعارات، ومزامنة رمز FCM مرة واحدة لكل جلسة
@@ -368,18 +370,22 @@ export function useNotifications() {
         }
         if (!active) return;
         currentDeviceTokenRef.current = token;
-        await setDoc(
-          doc(db, 'push_tokens', uid),
-          {
-            userId: uid,
-            role,
-            token,
-            tokens: arrayUnion(token),
-            enabled: true,
-            updatedAt: new Date().toISOString(),
-            userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 180) : '',
-          },
-          { merge: true },
+        await withTimeout(
+          setDoc(
+            doc(db, 'push_tokens', uid),
+            {
+              userId: uid,
+              role,
+              token,
+              tokens: arrayUnion(token),
+              enabled: true,
+              updatedAt: new Date().toISOString(),
+              userAgent: typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 180) : '',
+            },
+            { merge: true },
+          ),
+          15000,
+          'save',
         );
         const toRemove = savedStale.filter((t) => t !== token);
         if (toRemove.length > 0) {
@@ -457,24 +463,37 @@ export function useNotifications() {
 
           let savedToFirestore = false;
           try {
-            await setDoc(
-              doc(db, 'push_tokens', uid),
-              {
-                userId: uid,
-                role,
-                token: result.token || '',
-                ...(result.token ? { tokens: arrayUnion(result.token) } : {}),
-                enabled: true,
-                updatedAt: new Date().toISOString(),
-                userAgent:
-                  typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 180) : '',
-              },
-              { merge: true },
+            // setDoc لا ينتهي إلا بعد تأكيد الخادم؛ مع اتصال ضعيف قد يطول بلا حد، فنكتفي بـ 15 ثانية
+            // (Firestore يكمل الحفظ تلقائيًا عند عودة الاتصال)
+            await withTimeout(
+              setDoc(
+                doc(db, 'push_tokens', uid),
+                {
+                  userId: uid,
+                  role,
+                  token: result.token || '',
+                  ...(result.token ? { tokens: arrayUnion(result.token) } : {}),
+                  enabled: true,
+                  updatedAt: new Date().toISOString(),
+                  userAgent:
+                    typeof navigator !== 'undefined' ? navigator.userAgent.slice(0, 180) : '',
+                },
+                { merge: true },
+              ),
+              15000,
+              'save',
             );
             savedToFirestore = Boolean(result.token);
             if (result.token) writeLastSyncedToken(uid, result.token);
           } catch (error) {
-            handleFirestoreError(error, OperationType.WRITE, `push_tokens/${uid}`);
+            if (error instanceof WpnTimeoutError) {
+              if (result.token) writeLastSyncedToken(uid, result.token);
+              setWpnFeedback(
+                'تم تفعيل الإشعارات على هذا الجهاز، والاتصال بطيء الآن؛ سيكتمل الربط تلقائيًا عند تحسن الاتصال أو عند فتح الموقع مرة أخرى.',
+              );
+            } else {
+              handleFirestoreError(error, OperationType.WRITE, `push_tokens/${uid}`);
+            }
           }
           setFcmTokenSaved(savedToFirestore);
           setTokenSyncChecked(true);
@@ -497,17 +516,21 @@ export function useNotifications() {
       const tokenToRemove = currentDeviceTokenRef.current;
       currentDeviceTokenRef.current = '';
       writeLastSyncedToken(uid, '');
-      await setDoc(
-        doc(db, 'push_tokens', uid),
-        {
-          userId: uid,
-          role,
-          token: '',
-          ...(tokenToRemove ? { tokens: arrayRemove(tokenToRemove) } : {}),
-          enabled: false,
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true },
+      await withTimeout(
+        setDoc(
+          doc(db, 'push_tokens', uid),
+          {
+            userId: uid,
+            role,
+            token: '',
+            ...(tokenToRemove ? { tokens: arrayRemove(tokenToRemove) } : {}),
+            enabled: false,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true },
+        ),
+        15000,
+        'save',
       ).catch((error) => {
         handleFirestoreError(error, OperationType.UPDATE, `push_tokens/${uid}`);
       });

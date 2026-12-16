@@ -2,7 +2,6 @@
  * السياق المركزي (Context) لتطبيق «ورد»؛ يركّب المصادقة والمزامنة السحابية ويوفر دوال القراءة للحالة.
  */
 import React, { createContext, useCallback, useContext, useMemo } from 'react';
-import { LINKED_STUDENTS } from '../data/linkedAccounts';
 import { LoginResult, useAuthSession } from '../hooks/useAuthSession';
 import { useFirestoreSync, WirdEntryPayload } from '../hooks/useFirestoreSync';
 import {
@@ -56,6 +55,7 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
   const { currentUser, authLoading, authNotice, login, logout: signOutSession } = useAuthSession();
   const {
     students,
+    syncedSupervisor,
     entries,
     deadlineSettings,
     lateExceptions,
@@ -69,13 +69,18 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
     updateStudentTarget,
   } = useFirestoreSync(currentUser);
 
-  // إبقاء ملف الطالب النشط محدثًا عند تغيّر الهدف من جهة المشرف أو المزامنة
+  // إبقاء ملف الطالب أو المشرف النشط محدثًا عند تغيّر بياناته من الدعم الفني أو المزامنة
   const syncedUser = useMemo<AuthUser | null>(() => {
     if (!currentUser) return null;
+    if (currentUser.role === 'supervisor') {
+      return syncedSupervisor && syncedSupervisor.id === currentUser.profile.id
+        ? { role: 'supervisor', profile: syncedSupervisor }
+        : currentUser;
+    }
     if (currentUser.role !== 'student') return currentUser;
     const updated = students.find((student) => student.id === currentUser.profile.id);
     return updated ? { role: 'student', profile: updated } : currentUser;
-  }, [currentUser, students]);
+  }, [currentUser, students, syncedSupervisor]);
 
   const lateExceptionMap = useMemo(() => {
     const map = new Map<string, LateExceptionRecord>();
@@ -132,7 +137,6 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
     (studentId: string, referenceDate: string = getTodayISO()) => {
       const student =
         students.find((s) => s.id === studentId) ??
-        LINKED_STUDENTS[studentId] ??
         (syncedUser?.role === 'student' && syncedUser.profile.id === studentId
           ? syncedUser.profile
           : undefined);

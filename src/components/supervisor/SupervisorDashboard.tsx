@@ -77,6 +77,17 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
     [now, deadlineSettings],
   );
 
+  const supervisorCircle = (supervisor.circle || '').trim();
+  const visibleStudents = useMemo(() => {
+    return students.filter((student) => {
+      if (student.disabled) return false;
+      if (supervisorCircle && student.circle.trim() !== supervisorCircle) {
+        return false;
+      }
+      return true;
+    });
+  }, [students, supervisorCircle]);
+
   const [activeTab, setActiveTab] = useState<SupervisorTab>('ranking');
   // يفتح افتراضياً على آخر يوم تسجيل: اليوم في الأحد–الأربعاء، والأربعاء في الخميس–السبت
   const [referenceDate, setReferenceDate] = useState<string>(
@@ -85,7 +96,7 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
   const [period, setPeriod] = useState<SupervisorPeriod>('week');
   const [sortMetric, setSortMetric] = useState<SortMetric>('total');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [selectedStudentId, setSelectedStudentId] = useState<string>(students[0]?.id ?? '');
+  const [selectedStudentId, setSelectedStudentId] = useState<string>(visibleStudents[0]?.id ?? '');
   const [mobileShowDetail, setMobileShowDetail] = useState<boolean>(false);
   const [historyRange, setHistoryRange] = useState<InquiryRange>('week');
   const [targetEditScope, setTargetEditScope] = useState<TargetEditScope | null>(null);
@@ -137,7 +148,7 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
   const studentRows = useMemo(
     () =>
       buildSupervisorStudentRows({
-        students,
+        students: visibleStudents,
         entries,
         referenceDate,
         todayISO: weekSummary.todayISO,
@@ -147,7 +158,7 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
         hasLateException,
       }),
     [
-      students,
+      visibleStudents,
       entries,
       referenceDate,
       weekSummary.todayISO,
@@ -271,12 +282,12 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
       if (targetStudentIds.length === 0) return;
 
       const nextSundayISO = getNextSundayISO(weekSummary.todayISO);
-      const circleName = supervisor.circle || students[0]?.circle || '';
+      const circleName = supervisor.circle || visibleStudents[0]?.circle || '';
       const previousCircleMemory = getLastCircleTarget(circleName);
 
       const previousStates = targetStudentIds
         .map((id) => {
-          const found = students.find((s) => s.id === id);
+          const found = visibleStudents.find((s) => s.id === id);
           if (!found) return null;
           return {
             studentId: id,
@@ -306,12 +317,12 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
         setUndoSnapshot(null);
       }, 9000);
     },
-    [students, supervisor.circle, weekSummary.todayISO, updateStudentTarget],
+    [visibleStudents, supervisor.circle, weekSummary.todayISO, updateStudentTarget],
   );
 
   const handleUndoTargets = useCallback(() => {
     if (!undoSnapshot) return;
-    const circleName = supervisor.circle || students[0]?.circle || '';
+    const circleName = supervisor.circle || visibleStudents[0]?.circle || '';
     if (undoSnapshot.previousCircleMemory) {
       saveLastCircleTarget(circleName, undoSnapshot.previousCircleMemory);
     }
@@ -328,7 +339,7 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
     }
     setUndoSnapshot(null);
     showToast('تم التراجع عن تعديل الأهداف ✓');
-  }, [undoSnapshot, supervisor.circle, students, updateStudentTarget, showToast]);
+  }, [undoSnapshot, supervisor.circle, visibleStudents, updateStudentTarget, showToast]);
 
   return (
     <div className="min-h-screen bg-[#F7F8FA] text-[#0D1117] pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-12">
@@ -361,6 +372,7 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
           },
         ]}
         onLogout={logout}
+        notificationRecipients={visibleStudents}
       />
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-6 space-y-4 sm:space-y-5">
@@ -403,7 +415,7 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
           referenceDayStatus={referenceDayStatus}
           weekSummary={weekSummary}
           period={period}
-          totalStudents={students.length}
+          totalStudents={visibleStudents.length}
           submittedTodayCount={submittedTodayCount}
           missingTodayCount={missingTodayStudents.length}
           weekActiveStudentsCount={weekActiveStudentsCount}
@@ -477,8 +489,8 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
             onEditAllTargets={() =>
               setTargetEditScope({
                 mode: 'all',
-                students,
-                initialTarget: getLastCircleTarget(supervisor.circle || students[0]?.circle),
+                students: visibleStudents,
+                initialTarget: getLastCircleTarget(supervisor.circle || visibleStudents[0]?.circle),
               })
             }
           />

@@ -21,7 +21,12 @@ interface DashboardHeaderProps {
   navItems: DashboardNavItem[];
   onLogout: () => void;
   logoClassName?: string;
-  notificationRecipients?: { id: string; name: string }[];
+  notificationRecipients?: {
+    id: string;
+    name: string;
+    circle?: string;
+    disabled?: boolean;
+  }[];
 }
 
 // رأس اللوحة المشترك: الشعار، التبويبات، الإشعارات، وقائمة المستخدم

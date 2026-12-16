@@ -2,22 +2,21 @@
  * إدارة التخزين المحلي (localStorage) لكاش بيانات الطلاب والسجلات وقائمة المزامنة المعلّقة.
  * يتيح عمل التطبيق واسترجاع السجلات عند انقطاع الاتصال أو تعذّر الوصول للسحابة.
  */
-import { LINKED_STUDENTS } from '../data/linkedAccounts';
 import { DailyWirdEntry, StudentProfile } from '../types';
 import { normalizeStudentDoc } from '../utils/wirdNormalizers';
 
 // أسماء المفاتيح في localStorage: الطلاب، سجلات الورد، والسجلات التي لم تُرفع بعد
-const LOCAL_CACHE_STUDENTS = 'wird_firestore_cache_students_v1';
+const LOCAL_CACHE_STUDENTS = 'wird_firestore_cache_students_v2';
 const LOCAL_CACHE_ENTRIES = 'wird_firestore_cache_entries_v1';
 const LOCAL_PENDING_ENTRY_IDS = 'wird_firestore_pending_entries_v1';
 
-// يقرأ الطلاب المحفوظين محليًا (وإن لم يوجد شيء يرجع الطلاب المرتبطين الافتراضيين)
+// يقرأ الطلاب المحفوظين محليًا (وإن لم يوجد شيء يرجع قائمة فارغة حتى تصل البيانات الحقيقية من Firestore)
 export function loadCachedStudents(): StudentProfile[] {
   try {
     const raw = window.localStorage.getItem(LOCAL_CACHE_STUDENTS);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
+      if (Array.isArray(parsed)) {
         return parsed.map((item) => {
           const record = (item ?? {}) as Record<string, unknown>;
           return normalizeStudentDoc(
@@ -29,9 +28,9 @@ export function loadCachedStudents(): StudentProfile[] {
       }
     }
   } catch {
-    // تجاهل أخطاء قراءة التخزين المحلي والعودة للقائمة الافتراضية
+    // تجاهل أخطاء قراءة التخزين المحلي
   }
-  return Object.values(LINKED_STUDENTS);
+  return [];
 }
 
 // يحفظ قائمة الطلاب محليًا

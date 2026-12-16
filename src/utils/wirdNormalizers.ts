@@ -53,8 +53,9 @@ export function normalizeStudentDoc(
     return {
       id,
       name: resolvedName,
-      email: pickNonEmptyString(data.email) ?? (fallbackEmail || linked?.email || ''),
-      circle: pickNonEmptyString(data.circle) ?? linked?.circle ?? '',
+      email:
+        typeof data.email === 'string' ? data.email.trim() : fallbackEmail || linked?.email || '',
+      circle: typeof data.circle === 'string' ? data.circle.trim() : (linked?.circle ?? ''),
       disabled: Boolean(data.disabled),
       lastLoginAt: pickNonEmptyString(data.lastLoginAt),
       target: { ...DEFAULT_STUDENT_TARGET },
@@ -146,8 +147,9 @@ export function normalizeStudentDoc(
   return {
     id,
     name: resolvedName,
-    email: pickNonEmptyString(data.email) ?? (fallbackEmail || linked?.email || ''),
-    circle: pickNonEmptyString(data.circle) ?? linked?.circle ?? '',
+    email:
+      typeof data.email === 'string' ? data.email.trim() : fallbackEmail || linked?.email || '',
+    circle: typeof data.circle === 'string' ? data.circle.trim() : (linked?.circle ?? ''),
     disabled: Boolean(data.disabled),
     lastLoginAt: pickNonEmptyString(data.lastLoginAt),
     target: currentTarget,
@@ -175,9 +177,10 @@ export function normalizeSupervisorDoc(
   return {
     id,
     name: resolvedName,
-    email: pickNonEmptyString(data.email) ?? (fallbackEmail || linked?.email || ''),
+    email:
+      typeof data.email === 'string' ? data.email.trim() : fallbackEmail || linked?.email || '',
     title: pickNonEmptyString(data.title) ?? linked?.title ?? 'مشرف الحلقة',
-    circle: pickNonEmptyString(data.circle) ?? linked?.circle ?? '',
+    circle: typeof data.circle === 'string' ? data.circle.trim() : (linked?.circle ?? ''),
     disabled: Boolean(data.disabled),
     lastLoginAt: pickNonEmptyString(data.lastLoginAt),
   };
