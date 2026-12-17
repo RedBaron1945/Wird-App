@@ -7,16 +7,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RotateCcw, X } from 'lucide-react';
 import { useWird } from '../../context/WirdContext';
 import { useNotifications } from '../../hooks/useNotifications';
-import { StudentProfile, StudentTarget, SupervisorProfile } from '../../types';
+import { StudentTarget, SupervisorProfile } from '../../types';
 import { getLastCircleTarget, saveLastCircleTarget } from '../../utils/circleTargetMemory';
 import {
   getDayStatus,
-  getNextSundayISO,
   getWeekAllowedDates,
   getWeekClosingSummary,
+  getWeekSundayISO,
   shiftDateISO,
 } from '../../utils/wirdDeadline';
-import { formatArabicDateFull, formatArabicStudents, getLastNDates } from '../../utils/wirdFormat';
+import {
+  formatArabicStudents,
+  formatArabicWeekRange,
+  getArabicDayName,
+  getLastNDates,
+} from '../../utils/wirdFormat';
 import {
   buildRankedRows,
   buildSupervisorStudentRows,
@@ -24,7 +29,10 @@ import {
   SortMetric,
   sumCirclePeriodBreakdown,
   SupervisorPeriod,
+  SupervisorStudentRow,
 } from '../../utils/supervisorStats';
+import { buildWeeklySummaryReport } from '../../utils/weeklySummaryReport';
+import { formatPushDeliveryMessage } from '../../services/webPush';
 import { AppFooter } from '../common/AppFooter';
 import { DashboardHeader } from '../common/DashboardHeader';
 import { FirestoreRulesBanner } from '../common/FirestoreRulesBanner';
@@ -109,11 +117,12 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
     window.setTimeout(() => setToastMsg(null), 4500);
   }, []);
 
-  // تحميل تلقائي للفترات الأقدم عند اختيار تاريخ أقدم أو نطاق 30 يوماً أو «الكل»
-  // إذا اختار المشرف تاريخًا أقدم من البيانات المحمّلة نحمّل السجلات الأقدم تلقائيًا
+  // تحميل تلقائي للفترات الأقدم عند التنقل لأسبوع سابق أو نطاق 30 يوماً أو «الكل»
+  // إذا كان أحد الأسبوع المختار أقدم من البيانات المحمّلة نحمّل السجلات الأقدم تلقائيًا
   useEffect(() => {
-    if (referenceDate < loadedSinceDate) {
-      void loadOlderEntries(referenceDate);
+    const selectedSunday = getWeekSundayISO(referenceDate);
+    if (selectedSunday < loadedSinceDate) {
+      void loadOlderEntries(selectedSunday);
     }
   }, [referenceDate, loadedSinceDate, loadOlderEntries]);
 
@@ -184,19 +193,29 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
     return studentRows.filter((row) => row.selectedDayStatus !== 'registered');
   }, [studentRows, referenceDayStatus]);
 
-  // غير المكتملين أسبوعياً (أقل من الأيام المطلوبة أو أقل من 4 أيام بعد الإغلاق)
-  const nonCompliantWeekStudents = useMemo(() => {
-    const requiredTarget = weekSummary.isCurrentWeekClosed
-      ? 4
-      : Math.max(1, weekSummary.requiredDatesSoFar.length);
-    return studentRows.filter((row) => row.weekMetrics.loggedDays < requiredTarget);
-  }, [studentRows, weekSummary.isCurrentWeekClosed, weekSummary.requiredDatesSoFar.length]);
+  const selectedWeekSunday = getWeekSundayISO(referenceDate);
+  const isSelectedWeekClosed =
+    selectedWeekSunday < weekSummary.currentWeekSundayISO || weekSummary.isCurrentWeekClosed;
 
-  const missingTabCount = weekSummary.isCurrentWeekClosed
-    ? nonCompliantWeekStudents.length
-    : referenceDayStatus === 'rest'
-      ? nonCompliantWeekStudents.length
-      : missingTodayStudents.length;
+  const selectedWeekRequiredDates = useMemo(() => {
+    if (selectedWeekSunday === weekSummary.currentWeekSundayISO) {
+      return weekSummary.requiredDatesSoFar;
+    }
+    return getWeekAllowedDates(selectedWeekSunday).filter((d) => d <= weekSummary.todayISO);
+  }, [
+    selectedWeekSunday,
+    weekSummary.currentWeekSundayISO,
+    weekSummary.requiredDatesSoFar,
+    weekSummary.todayISO,
+  ]);
+
+  // قائمة عامة للأسبوع: كل طالب لديه يوم واحد أو أكثر لم يُسجّل خلال الأسبوع
+  const weeklyMissingStudents = useMemo(
+    () => studentRows.filter((row) => row.weekMissingDates.length > 0),
+    [studentRows],
+  );
+
+  const missingTabCount = weeklyMissingStudents.length;
 
   const submittedTodayCount =
     referenceDayStatus === 'rest' ? 0 : studentRows.length - missingTodayStudents.length;
@@ -207,8 +226,8 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
   );
 
   const weeklyCommitmentPercent = useMemo(
-    () => computeWeeklyCommitmentPercent(studentRows, weekSummary.requiredDatesSoFar.length),
-    [studentRows, weekSummary.requiredDatesSoFar.length],
+    () => computeWeeklyCommitmentPercent(studentRows, selectedWeekRequiredDates.length),
+    [studentRows, selectedWeekRequiredDates.length],
   );
 
   const circlePagesBreakdown = useMemo(
@@ -254,34 +273,122 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
     }
   }, []);
 
-  const handleSendInAppReminder = useCallback(
-    async (targetStudents: StudentProfile[]) => {
-      if (targetStudents.length === 0) return;
-      const dateText =
-        referenceDayStatus === 'rest' ? 'أيام الأسبوع' : formatArabicDateFull(referenceDate);
+  const handleCopyWeeklySummary = useCallback(async (): Promise<boolean> => {
+    if (visibleStudents.length === 0) {
+      showToast('لا يوجد طلاب لنسخ ملخص الأسبوع.');
+      return false;
+    }
+
+    const reportText = buildWeeklySummaryReport({
+      students: visibleStudents,
+      entries,
+      weekSundayISO: selectedWeekSunday,
+    });
+
+    const weekRange = formatArabicWeekRange(
+      selectedWeekSunday,
+      shiftDateISO(selectedWeekSunday, 3),
+    );
+
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(reportText);
+      } else {
+        throw new Error('clipboard-unavailable');
+      }
+      showToast(`تم نسخ ملخص الأسبوع (${weekRange}) بنجاح.`);
+      return true;
+    } catch {
       try {
-        await Promise.all(
-          targetStudents.map((s) =>
-            sendNotification({
-              recipientId: s.id,
-              title: 'تذكير بالورد القرآني',
-              body: `حيّاك الله يا ${s.name}، نذكّرك بتسجيل وردك القرآني (${dateText}) قبل إغلاق الأسبوع.`,
-            }),
-          ),
-        );
-        showToast(`تم إرسال التذكير إلى ${formatArabicStudents(targetStudents.length, 'gen')} ✓`);
+        const textarea = document.createElement('textarea');
+        textarea.value = reportText;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        textarea.style.pointerEvents = 'none';
+        document.body.appendChild(textarea);
+        textarea.focus();
+        textarea.select();
+        const copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+        if (!copied) throw new Error('execCommand-failed');
+        showToast(`تم نسخ ملخص الأسبوع (${weekRange}) بنجاح.`);
+        return true;
+      } catch {
+        showToast('تعذر النسخ التلقائي؛ يرجى منح المتصفح إذن الحافظة.');
+        return false;
+      }
+    }
+  }, [visibleStudents, entries, selectedWeekSunday, showToast]);
+
+  const handleSendInAppReminder = useCallback(
+    async (targetRows: SupervisorStudentRow[]) => {
+      if (targetRows.length === 0) return;
+
+      const formatDaysForRow = (row: SupervisorStudentRow) => {
+        const names = row.weekMissingDates.map((d) => getArabicDayName(d)).filter(Boolean);
+        if (names.length === 0) return 'أيام هذا الأسبوع';
+        if (names.length >= 4) return 'الأسبوع كاملًا';
+        if (names.length === 1) return `يوم ${names[0]}`;
+        return `الأيام: ${names.join('، ')}`;
+      };
+
+      try {
+        const results = [];
+        // إرسال على دفعات صغيرة لضمان وصول إشعارات الهاتف بثبات دون اختناق الشبكة
+        const CHUNK_SIZE = 5;
+        for (let i = 0; i < targetRows.length; i += CHUNK_SIZE) {
+          const chunk = targetRows.slice(i, i + CHUNK_SIZE);
+          const chunkResults = await Promise.all(
+            chunk.map((row) =>
+              sendNotification({
+                recipientId: row.student.id,
+                title: 'تذكير بالورد القرآني',
+                body: `حيّاك الله يا ${row.student.name}، نذكّرك بتسجيل وردك القرآني (${formatDaysForRow(row)}) قبل إغلاق الأسبوع.`,
+              }),
+            ),
+          );
+          results.push(...chunkResults);
+        }
+
+        if (results.length === 1) {
+          showToast(formatPushDeliveryMessage(results[0]));
+          return;
+        }
+
+        const totalDevicesSent = results.reduce((sum, r) => sum + r.sent, 0);
+        const studentsReached = results.filter((r) => r.ok && r.sent > 0).length;
+        const studentsWithoutPush = results.filter((r) => r.ok && r.total === 0).length;
+        const firstError = results.find((r) => !r.ok)?.error;
+
+        if (totalDevicesSent > 0) {
+          const suffix =
+            studentsWithoutPush > 0
+              ? ` · ${formatArabicStudents(studentsWithoutPush)} لم يفعّلوا إشعارات الهاتف بعد`
+              : '';
+          showToast(
+            `تم إرسال التذكير إلى ${formatArabicStudents(targetRows.length, 'gen')} (وصل إشعار الهاتف إلى ${studentsReached} طالب / ${totalDevicesSent} جهاز${suffix}).`,
+          );
+        } else if (firstError) {
+          showToast(
+            `تم حفظ التذكير داخل المنصة لـ ${formatArabicStudents(targetRows.length, 'gen')}، لكن تعذر إرسال إشعار الهاتف (${firstError}).`,
+          );
+        } else {
+          showToast(
+            `تم حفظ التذكير داخل المنصة لـ ${formatArabicStudents(targetRows.length, 'gen')}، ولم يفعّل أي منهم إشعارات الهاتف بعد.`,
+          );
+        }
       } catch {
         showToast('تعذر إرسال التذكير الآن، يرجى المحاولة مجدداً.');
       }
     },
-    [referenceDate, referenceDayStatus, sendNotification, showToast],
+    [sendNotification, showToast],
   );
 
   const handleSaveTargets = useCallback(
     (targetStudentIds: string[], newTarget: StudentTarget, isAll = false) => {
       if (targetStudentIds.length === 0) return;
 
-      const nextSundayISO = getNextSundayISO(weekSummary.todayISO);
       const circleName = supervisor.circle || visibleStudents[0]?.circle || '';
       const previousCircleMemory = getLastCircleTarget(circleName);
 
@@ -300,16 +407,17 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
 
       saveLastCircleTarget(circleName, newTarget);
 
+      // تطبيق الهدف الجديد فورًا في Firestore ليظهر تلقائيًا في واجهة الطالب ويتحدث التقييم مباشرةً
       for (const id of targetStudentIds) {
         void updateStudentTarget(id, newTarget, {
-          effectiveDate: nextSundayISO,
+          clearPending: true,
         });
       }
 
       if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
       setUndoSnapshot({
-        message: `سيُطبَّق على ${formatArabicStudents(targetStudentIds.length)} ابتداءً من الأحد القادم`,
-        showUndo: isAll,
+        message: `تم تحديث هدف ${formatArabicStudents(targetStudentIds.length, 'gen')} وتحديث التقييم فورًا`,
+        showUndo: true,
         previousStates,
         previousCircleMemory,
       });
@@ -317,7 +425,7 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
         setUndoSnapshot(null);
       }, 9000);
     },
-    [visibleStudents, supervisor.circle, weekSummary.todayISO, updateStudentTarget],
+    [visibleStudents, supervisor.circle, updateStudentTarget],
   );
 
   const handleUndoTargets = useCallback(() => {
@@ -327,15 +435,9 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
       saveLastCircleTarget(circleName, undoSnapshot.previousCircleMemory);
     }
     for (const item of undoSnapshot.previousStates) {
-      if (item.pendingTarget && item.pendingTargetEffectiveDate) {
-        void updateStudentTarget(item.studentId, item.pendingTarget, {
-          effectiveDate: item.pendingTargetEffectiveDate,
-        });
-      } else {
-        void updateStudentTarget(item.studentId, item.target, {
-          clearPending: true,
-        });
-      }
+      void updateStudentTarget(item.studentId, item.target, {
+        clearPending: true,
+      });
     }
     setUndoSnapshot(null);
     showToast('تم التراجع عن تعديل الأهداف ✓');
@@ -411,6 +513,7 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
         <SupervisorKpiStrip
           supervisor={supervisor}
           showCards={activeTab === 'ranking'}
+          navigationMode={activeTab === 'missing' ? 'week' : 'day'}
           referenceDate={referenceDate}
           referenceDayStatus={referenceDayStatus}
           weekSummary={weekSummary}
@@ -423,6 +526,7 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
           circlePagesBreakdown={circlePagesBreakdown}
           onChangeReferenceDate={setReferenceDate}
           onOpenMissingTab={() => handleSelectTab('missing')}
+          onCopyWeeklySummary={handleCopyWeeklySummary}
         />
 
         {activeTab === 'ranking' && (
@@ -441,13 +545,12 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
 
         {activeTab === 'missing' && (
           <SupervisorMissingTab
-            missingStudents={missingTodayStudents}
-            nonCompliantWeekStudents={nonCompliantWeekStudents}
-            referenceDate={referenceDate}
-            referenceDayStatus={referenceDayStatus}
+            weeklyMissingStudents={weeklyMissingStudents}
+            weekRequiredDates={selectedWeekRequiredDates}
             weekSummary={weekSummary}
+            isWeekClosed={isSelectedWeekClosed}
             onOpenSchedule={openStudentSchedule}
-            onSendInAppReminder={handleSendInAppReminder}
+            onSendReminder={handleSendInAppReminder}
           />
         )}
 

@@ -10,7 +10,7 @@
  * لا تتعامل مع React ولا Firebase: تأخذ بيانات وتُرجع نتائج، لذا يسهل فهمها واختبارها.
  */
 import { DailyWirdEntry, StudentProfile, StudentStats, StudentTarget } from '../types';
-import { isAllowedWirdDay } from './wirdDeadline';
+import { isAllowedWirdDay, shiftDateISO } from './wirdDeadline';
 import {
   formatArabicDateShort,
   formatDateISO,
@@ -262,6 +262,32 @@ function computeStreakDays(dateSet: Set<string>): number {
   return streakDays;
 }
 
+// يحسب أطول سلسلة التزام متواصلة حققها الطالب عبر أيام التسجيل (مع تجاوز أيام الراحة)
+function computeBestStreakDays(dateSet: Set<string>): number {
+  if (dateSet.size === 0) return 0;
+  const sortedAsc = Array.from(dateSet).sort();
+  const firstDate = sortedAsc[0];
+  const lastDate = sortedAsc[sortedAsc.length - 1];
+  let best = 0;
+  let current = 0;
+  let cursor = firstDate;
+  for (let guard = 0; guard < 3660 && cursor <= lastDate; guard++) {
+    if (!isAllowedWirdDay(cursor)) {
+      if (dateSet.has(cursor)) {
+        current++;
+        if (current > best) best = current;
+      }
+    } else if (dateSet.has(cursor)) {
+      current++;
+      if (current > best) best = current;
+    } else {
+      current = 0;
+    }
+    cursor = shiftDateISO(cursor, 1);
+  }
+  return best;
+}
+
 // يحسب الإجماليات التراكمية بينما تُحسب نسب الإنجاز بناءً على اليوم المحدد فقط
 export function computeStudentStats(
   student: StudentProfile,
@@ -328,6 +354,7 @@ export function computeStudentStats(
     totalPages,
     daysLogged: dateSet.size,
     streakDays: computeStreakDays(dateSet),
+    bestStreakDays: computeBestStreakDays(dateSet),
     lastLoggedDate: sortedDates[0] ?? null,
     loggedOnSelectedDate: dateSet.has(referenceDateISO),
     selectedDayHifzPages,

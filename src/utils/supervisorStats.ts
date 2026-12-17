@@ -96,7 +96,12 @@ export function buildSupervisorStudentRows(params: {
   } = params;
 
   const weekSundayISO = getWeekSundayISO(referenceDate);
-  const weekAllowedSet = new Set(getWeekAllowedDates(weekSundayISO));
+  const weekAllowedDates = getWeekAllowedDates(weekSundayISO);
+  const weekAllowedSet = new Set(weekAllowedDates);
+  const weekRequiredDates =
+    weekSundayISO === getWeekSundayISO(todayISO)
+      ? requiredDatesSoFar
+      : weekAllowedDates.filter((d) => d <= todayISO);
   const cutoffDow = deadlineSettings.cutoffDayOfWeek ?? 4;
   const cutoffTime = deadlineSettings.cutoffTime || '16:00';
   const timeZone = deadlineSettings.timeZone || 'Asia/Riyadh';
@@ -204,7 +209,7 @@ export function buildSupervisorStudentRows(params: {
       loggedDays: stats.daysLogged,
     };
 
-    const weekMissingDates = requiredDatesSoFar.filter((d) => !entryByDate.has(d));
+    const weekMissingDates = weekRequiredDates.filter((d) => !entryByDate.has(d));
     const weekHasLateException = weekMissingDates.some((d) => hasLateException(student.id, d));
 
     const daysSinceLastLog = stats.lastLoggedDate

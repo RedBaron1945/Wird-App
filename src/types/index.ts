@@ -190,6 +190,7 @@ export interface StudentStats {
   totalPages: number; // hifz + totalReview
   daysLogged: number;
   streakDays: number;
+  bestStreakDays: number;
   lastLoggedDate: string | null;
   loggedOnSelectedDate: boolean;
   selectedDayHifzPages: number;

@@ -1,14 +1,24 @@
 /**
- * قسم «آخر 7 أيام» للطالب مع إحصائية الأيام المسجلة والسلسلة المتواصلة،
- * وتمييز اليوم الحالي بحد برتقالي فقط دون تعبئة، وعرض «فائت» بالأصفر للأيام الفائتة القابلة للتسجيل.
+ * بطاقة «آخر 7 أيام» للطالب:
+ * - ترتيب موحّد في التطبيق (الأقدم يميناً والأحدث يساراً في RTL).
+ * - شارة سلسلة عنبرية فاتحة بصيغة عربية سليمة، و«أفضل سلسلة» عند تجاوزها الحالية.
+ * - شريط أخضر رفيع خلف الأيام المتتالية المنجزة مع إبراز بداية السلسلة ونهايتها.
+ * - رسالة ديناميكية حسب getDayStatus، وحد 2px بلون الهوية لليوم الحالي، وعرض «راحة» لليوم فقط.
  */
 import { Check, Edit3 } from 'lucide-react';
 import { DailyWirdEntry } from '../../types';
-import { isAllowedWirdDay, StudentDateLockReason } from '../../utils/wirdDeadline';
+import {
+  DayRecordingStatus,
+  getDayStatus,
+  isAllowedWirdDay,
+  shiftDateISO,
+  StudentDateLockReason,
+} from '../../utils/wirdDeadline';
 import {
   formatArabicDateFull,
   formatPages,
   formatWirdCategoryRange,
+  getArabicDayName,
   getArabicDayShort,
   getDayNumber,
 } from '../../utils/wirdFormat';
@@ -19,8 +29,9 @@ interface StudentRecentDaysCardProps {
   last7Dates: string[];
   selectedDay: string;
   selectedDayEntry?: DailyWirdEntry;
-  daysLogged: number;
   streakDays: number;
+  bestStreakDays?: number;
+  todayDayStatus?: DayRecordingStatus;
   getEntryForDate: (dateStr: string) => DailyWirdEntry | undefined;
   getDateLockReason?: (dateStr: string) => StudentDateLockReason;
   onSelectDay: (dateStr: string) => void;
@@ -29,13 +40,41 @@ interface StudentRecentDaysCardProps {
 }
 
 // بطاقة أيام الأسبوع الحالي في الصفحة الرئيسية للطالب
+function formatConsecutiveStreakArabic(days: number): string {
+  const n = Math.max(0, Math.floor(days));
+  if (n === 1) return 'يوم متتالٍ';
+  if (n === 2) return 'يومان متتاليان';
+  if (n <= 10) return `${n} أيام متتالية`;
+  return `${n} يومًا متتاليًا`;
+}
+
+function formatBestStreakArabic(days: number): string {
+  const n = Math.max(0, Math.floor(days));
+  if (n === 1) return 'يوم';
+  if (n === 2) return 'يومان';
+  if (n <= 10) return `${n} أيام`;
+  return `${n} يومًا`;
+}
+
+function getNextRecordingDayName(fromDateISO: string): string {
+  let cursor = shiftDateISO(fromDateISO, 1);
+  for (let i = 0; i < 7; i++) {
+    if (isAllowedWirdDay(cursor)) {
+      return getArabicDayName(cursor);
+    }
+    cursor = shiftDateISO(cursor, 1);
+  }
+  return 'الأحد';
+}
+
 export function StudentRecentDaysCard({
   todayISO,
   last7Dates,
   selectedDay,
   selectedDayEntry,
-  daysLogged,
   streakDays,
+  bestStreakDays = 0,
+  todayDayStatus,
   getEntryForDate,
   getDateLockReason,
   onSelectDay,
@@ -49,6 +88,33 @@ export function StudentRecentDaysCard({
       : null;
 
   const hasSelectedEntry = Boolean(selectedDayEntry && getEntryTotalPages(selectedDayEntry) > 0);
+
+  const todayEntry = getEntryForDate(todayISO);
+  const isTodayDone = Boolean(todayEntry && getEntryTotalPages(todayEntry) > 0);
+  const resolvedTodayStatus: DayRecordingStatus =
+    todayDayStatus ?? getDayStatus(todayISO, new Date(), { isRegistered: isTodayDone });
+
+  const nextRecordingDayName = getNextRecordingDayName(todayISO);
+
+  const dynamicMessage = (() => {
+    if (resolvedTodayStatus === 'rest') {
+      return `راحة اليوم، نكمل ${nextRecordingDayName}`;
+    }
+    if (resolvedTodayStatus === 'open') {
+      return streakDays > 0 ? 'سجّل اليوم لتحافظ على سلسلتك' : 'ابدأ سلسلة جديدة اليوم';
+    }
+    if (resolvedTodayStatus === 'registered') {
+      return 'أنجزت ورد اليوم';
+    }
+    return streakDays === 0 ? 'ابدأ سلسلة جديدة اليوم' : `نكمل ${nextRecordingDayName}`;
+  })();
+
+  const showBestStreak = bestStreakDays > streakDays && bestStreakDays > 0;
+
+  const doneFlags = last7Dates.map((dateStr) => {
+    const entry = getEntryForDate(dateStr);
+    return Boolean(entry && getEntryTotalPages(entry) > 0);
+  });
 
   const categoryRows =
     hasSelectedEntry && selectedDayEntry
@@ -65,32 +131,57 @@ export function StudentRecentDaysCard({
       aria-label="آخر 7 أيام"
       className="bg-white border border-neutral-200/90 rounded-3xl p-5 sm:p-6 space-y-4"
     >
-      <div className="space-y-1">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="font-display text-base font-bold text-[#0D1117]">آخر 7 أيام</h2>
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap min-w-0">
+            <h2 className="font-display text-base font-bold text-[#0D1117]">آخر 7 أيام</h2>
+            {streakDays > 0 && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-amber-50 border border-amber-200/80 text-amber-900 text-xs font-medium tabular-nums whitespace-nowrap">
+                <span aria-hidden="true" className="animate-wird-flame">
+                  🔥
+                </span>
+                <span>{formatConsecutiveStreakArabic(streakDays)}</span>
+              </span>
+            )}
+          </div>
           <button
             type="button"
             onClick={onShowAllHistory}
-            className="text-xs font-semibold text-[#c2410c] hover:underline cursor-pointer"
+            className="text-xs font-semibold text-[#c2410c] hover:underline cursor-pointer whitespace-nowrap shrink-0"
           >
             عرض الكل
           </button>
         </div>
-        <p className="text-xs text-[#4b5563] tabular-nums flex flex-wrap items-center gap-1">
-          <span>{daysLogged} أيام مسجلة</span>
-          <span aria-hidden="true">·</span>
-          <span>سلسلة متواصلة: {streakDays} يوم</span>
-          {streakDays >= 3 && <span className="font-bold text-[#c2410c]">· 🔥 استمر!</span>}
+
+        <p className="text-xs text-[#4b5563] tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+          <span>{dynamicMessage}</span>
+          {showBestStreak && (
+            <>
+              <span className="text-neutral-300" aria-hidden="true">
+                ·
+              </span>
+              <span className="text-neutral-500">
+                أفضل سلسلة: {formatBestStreakArabic(bestStreakDays)}
+              </span>
+            </>
+          )}
         </p>
       </div>
 
+      {/* ترتيب موحّد: الأقدم يميناً والأحدث (اليوم) يساراً في RTL */}
       <div className="grid grid-cols-7 gap-1.5">
-        {last7Dates.map((dateStr) => {
+        {last7Dates.map((dateStr, index) => {
           const isToday = dateStr === todayISO;
           const isSelected = dateStr === selectedDay;
           const isRestDay = !isAllowedWirdDay(dateStr);
-          const entry = getEntryForDate(dateStr);
-          const isDone = Boolean(entry && getEntryTotalPages(entry) > 0);
+          const isDone = doneFlags[index];
+
+          // شريط الاتصال الأخضر بين الأيام المتتالية المنجزة (مع إبراز أول وآخر يوم في السلسلة)
+          const hasPrevDone = isDone && index > 0 && doneFlags[index - 1];
+          const hasNextDone = isDone && index < last7Dates.length - 1 && doneFlags[index + 1];
+          const inStreakRun = hasPrevDone || hasNextDone;
+          const isRunEndpoint = inStreakRun && (!hasPrevDone || !hasNextDone);
+
           const lockReason = getDateLockReason
             ? getDateLockReason(dateStr)
             : isRestDay
@@ -112,62 +203,88 @@ export function StudentRecentDaysCard({
           };
 
           const cellSurfaceClass = isToday
-            ? `bg-white text-[#0D1117] border-2 border-[#12161f] ${
+            ? `${isDone ? 'bg-[#ecfdf5]' : 'bg-white'} text-[#0D1117] border-2 border-[#E65300] ${
                 isInteractive ? 'cursor-pointer' : 'cursor-default'
               }`
             : isDone && isSelected
-              ? 'bg-emerald-50/90 text-[#0D1117] border-2 border-emerald-700 cursor-pointer'
-              : isDone
-                ? 'bg-emerald-50/70 text-[#0D1117] border border-emerald-200 hover:border-emerald-400 cursor-pointer'
-                : isMissedRecordable
-                  ? 'bg-amber-50/95 text-amber-950 border border-amber-300 hover:border-amber-500 cursor-pointer'
-                  : 'bg-neutral-50 text-neutral-500 border border-neutral-200/70 cursor-default';
+              ? 'bg-[#e6f9ef] text-[#0D1117] border-2 border-emerald-700 cursor-pointer'
+              : isDone && isRunEndpoint
+                ? 'bg-[#e6f9ef] text-[#0D1117] border-[1.5px] border-emerald-500 shadow-[0_1px_4px_rgba(16,185,129,0.16)] hover:border-emerald-600 cursor-pointer'
+                : isDone
+                  ? 'bg-[#f0fdf4] text-[#0D1117] border border-emerald-300/90 hover:border-emerald-500 cursor-pointer'
+                  : isMissedRecordable
+                    ? 'bg-amber-50 text-amber-950 border border-amber-300 hover:border-amber-500 cursor-pointer'
+                    : 'bg-neutral-50 text-neutral-400 border border-neutral-200/70 cursor-default';
 
           return (
-            <button
-              key={dateStr}
-              type="button"
-              disabled={!isInteractive}
-              onClick={handleDayClick}
-              title={
-                isMissedRecordable
-                  ? `${formatArabicDateFull(dateStr)} — يوم فائت، اضغط للتسجيل`
-                  : isRestDay
-                    ? `${formatArabicDateFull(dateStr)} — يوم راحة`
-                    : formatArabicDateFull(dateStr)
-              }
-              className={`min-w-0 min-h-[62px] py-2 px-1 rounded-xl flex flex-col items-center justify-center transition-colors ${cellSurfaceClass}`}
-            >
-              <span
-                className={`text-[10px] ${
-                  isToday
-                    ? 'text-[#12161f] font-bold'
-                    : isMissedRecordable
-                      ? 'text-amber-900 font-medium'
-                      : isDone
-                        ? 'text-neutral-600 font-medium'
-                        : 'text-neutral-500'
-                }`}
+            <div key={dateStr} className="relative flex">
+              {hasPrevDone && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 -translate-y-1/2 right-[-6px] left-1/2 h-[3px] bg-emerald-400/90 z-0"
+                />
+              )}
+              {hasNextDone && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-1/2 -translate-y-1/2 left-[-6px] right-1/2 h-[3px] bg-emerald-400/90 z-0"
+                />
+              )}
+
+              <button
+                type="button"
+                disabled={!isInteractive}
+                onClick={handleDayClick}
+                title={
+                  isMissedRecordable
+                    ? `${formatArabicDateFull(dateStr)} — يوم فائت، اضغط للتسجيل`
+                    : isRestDay
+                      ? `${formatArabicDateFull(dateStr)} — يوم راحة`
+                      : formatArabicDateFull(dateStr)
+                }
+                className={`relative z-10 w-full min-w-0 min-h-[72px] py-2 px-1 rounded-xl flex flex-col items-center justify-center transition-colors ${cellSurfaceClass}`}
               >
-                {isToday ? 'اليوم' : getArabicDayShort(dateStr)}
-              </span>
-              <span className="text-sm font-bold tabular-nums mt-0.5 text-[#0D1117]">
-                {getDayNumber(dateStr)}
-              </span>
-              <span className="mt-1 text-[10px] font-bold leading-none flex items-center justify-center">
-                {isDone ? (
-                  <span className="text-emerald-700">✓</span>
-                ) : isMissedRecordable ? (
-                  <span className="text-amber-800">فائت</span>
-                ) : isRestDay ? (
-                  <span className="text-[#4b5563] font-medium">راحة</span>
-                ) : isTodayOpen ? (
-                  <span className="text-[#12161f]">+</span>
-                ) : (
-                  <span className="text-neutral-400 font-normal">—</span>
-                )}
-              </span>
-            </button>
+                <span
+                  className={`text-[10px] leading-tight ${
+                    isToday
+                      ? 'text-[#E65300] font-bold'
+                      : isMissedRecordable
+                        ? 'text-amber-900 font-medium'
+                        : isDone
+                          ? isRunEndpoint
+                            ? 'text-emerald-800 font-semibold'
+                            : 'text-neutral-600 font-medium'
+                          : 'text-neutral-400'
+                  }`}
+                >
+                  {isToday ? 'اليوم' : getArabicDayShort(dateStr)}
+                </span>
+
+                <span
+                  className={`text-sm font-bold tabular-nums leading-tight mt-0.5 ${
+                    isRestDay && !isToday && !isDone ? 'text-neutral-400' : 'text-[#0D1117]'
+                  }`}
+                >
+                  {getDayNumber(dateStr)}
+                </span>
+
+                <span className="mt-1.5 h-5 flex items-center justify-center leading-none">
+                  {isDone ? (
+                    <span className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow-[0_1px_2px_rgba(5,150,105,0.22)]">
+                      <Check size={13} strokeWidth={3} aria-hidden="true" />
+                    </span>
+                  ) : isMissedRecordable ? (
+                    <span className="text-[10px] font-bold text-amber-800">فائت</span>
+                  ) : isRestDay && isToday ? (
+                    <span className="text-[10px] font-medium text-neutral-500">راحة</span>
+                  ) : isTodayOpen ? (
+                    <span className="text-sm font-bold text-[#E65300]">+</span>
+                  ) : (
+                    <span className="text-xs text-neutral-400 font-normal">—</span>
+                  )}
+                </span>
+              </button>
+            </div>
           );
         })}
       </div>

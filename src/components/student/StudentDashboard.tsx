@@ -6,6 +6,7 @@ import { useWird } from '../../context/WirdContext';
 import { StudentProfile, VerseSelection, WIRD_CATEGORIES, WirdCategoryKey } from '../../types';
 import {
   evaluateWeeklyDeadline,
+  getDayStatus,
   getMostRecentAllowedWirdDate,
   getStudentDateLockReason,
   isAllowedWirdDay,
@@ -123,6 +124,18 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
   const stats = getStudentStats(student.id, selectedDay);
   const todayEntry = getEntryForDate(student.id, todayISO);
   const selectedDayEntry = getEntryForDate(student.id, selectedDay);
+
+  const todayDayStatus = useMemo(
+    () =>
+      getDayStatus(todayISO, new Date(nowTick), {
+        isRegistered: Boolean(todayEntry && getEntryTotalPages(todayEntry) > 0),
+        hasLateException: hasLateException(student.id, todayISO),
+        cutoffDayOfWeek: deadlineSettings.cutoffDayOfWeek ?? 4,
+        cutoffTime: deadlineSettings.cutoffTime || '16:00',
+        timeZone: deadlineSettings.timeZone || 'Asia/Riyadh',
+      }),
+    [todayISO, nowTick, todayEntry, hasLateException, student.id, deadlineSettings],
+  );
 
   const last7Dates = useMemo(() => [...getLastNDates(7, todayISO)].reverse(), [todayISO]);
 
@@ -380,8 +393,9 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
               last7Dates={last7Dates}
               selectedDay={selectedDay}
               selectedDayEntry={selectedDayEntry}
-              daysLogged={stats.daysLogged}
               streakDays={stats.streakDays}
+              bestStreakDays={stats.bestStreakDays}
+              todayDayStatus={todayDayStatus}
               getEntryForDate={getStudentEntryForDate}
               getDateLockReason={getLockReason}
               onSelectDay={setSelectedDay}

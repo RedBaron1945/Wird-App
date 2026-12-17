@@ -76,7 +76,7 @@ export function TargetModal({ scope, onClose, onSave }: TargetModalProps) {
   const subtitle =
     scope.mode === 'single'
       ? scope.student.name
-      : `سيُطبَّق على ${formatArabicStudents(affectedCount)} ابتداءً من الأحد القادم`;
+      : `سيُحدَّث فورًا على ${formatArabicStudents(affectedCount)} ويتغير التقييم تلقائيًا`;
 
   const parsedHifz = parseNonNegative(hifzGoal);
   const parsedDabt = parseNonNegative(dabtGoal);
@@ -225,8 +225,8 @@ export function TargetModal({ scope, onClose, onSave }: TargetModalProps) {
               </strong>
             </div>
             <p className="text-[11px] text-neutral-500 pt-1 border-t border-neutral-200/70">
-              سيُطبَّق على {formatArabicStudents(affectedCount)} ابتداءً من الأحد القادم ولن تتغير
-              الأيام السابقة
+              سيُحدَّث الهدف فورًا في واجهة {formatArabicStudents(affectedCount, 'gen')} ويتغير التقييم
+              تلقائيًا
             </p>
           </div>
 
@@ -241,8 +241,7 @@ export function TargetModal({ scope, onClose, onSave }: TargetModalProps) {
               </div>
               <p className="text-amber-900 leading-relaxed">
                 سيتم تحديث هدف جميع طلاب الحلقة ({formatArabicStudents(affectedCount)}) إلى{' '}
-                {formatPagesOneDecimal(combinedDailyGoal)} صفحة يومياً ابتداءً من الأحد القادم دون
-                تعديل الأيام السابقة.
+                {formatPagesOneDecimal(combinedDailyGoal)} صفحة يومياً فورًا مع تحديث التقييم تلقائيًا.
               </p>
             </div>
           )}

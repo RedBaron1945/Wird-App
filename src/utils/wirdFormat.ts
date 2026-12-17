@@ -164,6 +164,19 @@ export function formatArabicDateShort(dateStr: string): string {
   return `${date.getDate()} ${ARABIC_MONTHS[date.getMonth()]}`;
 }
 
+export function formatArabicWeekRange(startISO: string, endISO: string): string {
+  const start = parseISODate(startISO);
+  const end = parseISODate(endISO);
+  const startDay = start.getDate();
+  const endDay = end.getDate();
+  const startMonth = ARABIC_MONTHS[start.getMonth()] ?? '';
+  const endMonth = ARABIC_MONTHS[end.getMonth()] ?? '';
+  if (start.getMonth() === end.getMonth()) {
+    return `${startDay} – ${endDay} ${endMonth}`;
+  }
+  return `${startDay} ${startMonth} – ${endDay} ${endMonth}`;
+}
+
 export function formatArabicMonthYear(year: number, monthIndex: number): string {
   return `${ARABIC_MONTHS[monthIndex] ?? ''} ${year}`;
 }

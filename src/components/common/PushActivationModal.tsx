@@ -64,7 +64,13 @@ export function PushActivationModal({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const snap = await getDocs(collection(db, 'push_tokens'));
+      // مهلة 12 ثانية حتى لا يبقى التحميل معلقًا مع اتصال ضعيف
+      const snap = await Promise.race([
+        getDocs(collection(db, 'push_tokens')),
+        new Promise<never>((_, reject) => {
+          window.setTimeout(() => reject(new Error('timeout')), 12000);
+        }),
+      ]);
       const map = new Map<string, TokenStatusInfo>();
       for (const docSnap of snap.docs) {
         const data = docSnap.data() as Record<string, unknown>;
@@ -82,8 +88,21 @@ export function PushActivationModal({
         });
       }
       setStatusMap(map);
-    } catch {
-      setErrorMsg('تعذر جلب حالة تفعيل الإشعارات. تحقق من قواعد الأمان.');
+    } catch (err) {
+      // رسالة مختلفة لانتهاء المهلة ولرفض الصلاحية ولغيرهما
+      const code =
+        typeof err === 'object' && err && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : err instanceof Error
+            ? err.message
+            : '';
+      if (code === 'timeout') {
+        setErrorMsg('انتهت مهلة تحميل حالة التفعيل. تحقق من الاتصال وأعد المحاولة.');
+      } else if (code.includes('permission-denied')) {
+        setErrorMsg('ليس لديك صلاحية قراءة حالة التفعيل في قواعد Firestore الحالية.');
+      } else {
+        setErrorMsg('تعذر جلب حالة تفعيل الإشعارات. تحقق من الاتصال أو قواعد الأمان.');
+      }
     } finally {
       setLoading(false);
     }
@@ -96,11 +115,17 @@ export function PushActivationModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    // منع تمرير الصفحة خلف النافذة أثناء فتحها
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
     document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, [isOpen, onClose]);
 
   const rows = useMemo(() => {
@@ -145,11 +170,11 @@ export function PushActivationModal({
       aria-modal="true"
       aria-label={title}
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className="fixed inset-0 z-[100] bg-black/50 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full sm:max-w-xl bg-white rounded-t-3xl sm:rounded-3xl border border-neutral-200 shadow-2xl overflow-hidden flex flex-col max-h-[86vh]"
+        className="w-full sm:max-w-xl bg-white rounded-t-3xl sm:rounded-3xl border border-neutral-200 shadow-2xl overflow-hidden flex flex-col max-h-[86dvh] pb-[env(safe-area-inset-bottom)] sm:pb-0"
       >
         <div className="px-5 py-4 border-b border-neutral-200/80 flex items-center justify-between gap-3">
           <div className="min-w-0">

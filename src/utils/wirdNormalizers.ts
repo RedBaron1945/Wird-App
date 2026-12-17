@@ -144,6 +144,8 @@ export function normalizeStudentDoc(
     pendingTargetEffectiveDate = pendingEffectiveDate;
   }
 
+  const effectiveTarget = pendingTarget ?? currentTarget;
+
   return {
     id,
     name: resolvedName,
@@ -152,10 +154,7 @@ export function normalizeStudentDoc(
     circle: typeof data.circle === 'string' ? data.circle.trim() : (linked?.circle ?? ''),
     disabled: Boolean(data.disabled),
     lastLoginAt: pickNonEmptyString(data.lastLoginAt),
-    target: currentTarget,
-    ...(pendingTarget && pendingTargetEffectiveDate
-      ? { pendingTarget, pendingTargetEffectiveDate }
-      : {}),
+    target: effectiveTarget,
     targetPolicyVersion: policyVersion,
   };
 }

@@ -4,7 +4,7 @@
  * وتثبيت تلقائي أسفل الشريط العلوي عندما يتبقّى أقل من 3 ساعات.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Clock, Lock } from 'lucide-react';
+import { Clock, Lock, Siren } from 'lucide-react';
 import { WeeklyDeadlineSettings } from '../../types';
 import { evaluateWeeklyDeadline } from '../../utils/wirdDeadline';
 
@@ -14,7 +14,7 @@ interface StudentDeadlineCountdownProps {
 }
 
 // درجة الاستعجال، ولكل درجة ألوانها
-type CountdownUrgency = 'calm' | 'warning' | 'critical' | 'closed';
+type CountdownUrgency = 'calm' | 'warning' | 'critical' | 'siren' | 'closed';
 
 interface UrgencyTheme {
   card: string;
@@ -48,6 +48,14 @@ const URGENCY_THEMES: Record<CountdownUrgency, UrgencyTheme> = {
     iconBg: 'bg-[#b91c1c]',
     labelText: 'text-[#450a0a]',
     timeText: 'text-[#b91c1c]',
+  },
+  // ساعة واحدة فأقل: إضاءة متبادلة أحمر وأزرق مثل صافرات الشرطة
+  siren: {
+    card: 'bg-[#fef2f2] border-[#ef4444] animate-wird-siren-card',
+    stripe: 'bg-[#dc2626] animate-wird-siren-badge',
+    iconBg: 'bg-[#dc2626] animate-wird-siren-badge',
+    labelText: 'text-[#0D1117]',
+    timeText: 'text-[#b91c1c] animate-wird-siren-text',
   },
   // بعد الإغلاق: رمادي محايد واضح
   closed: {
@@ -142,14 +150,17 @@ export function StudentDeadlineCountdown({
 
   const urgency: CountdownUrgency = evalResult.isTodayLocked
     ? 'closed'
-    : evalResult.secondsUntilNextCutoff < 3 * 3600
-      ? 'critical'
-      : evalResult.secondsUntilNextCutoff <= 24 * 3600
-        ? 'warning'
-        : 'calm';
+    : evalResult.secondsUntilNextCutoff <= 3600
+      ? 'siren'
+      : evalResult.secondsUntilNextCutoff < 3 * 3600
+        ? 'critical'
+        : evalResult.secondsUntilNextCutoff <= 24 * 3600
+          ? 'warning'
+          : 'calm';
 
   const theme = URGENCY_THEMES[urgency];
-  const isSticky = urgency === 'critical';
+  const isSticky = urgency === 'critical' || urgency === 'siren';
+  const isSiren = urgency === 'siren';
 
   return (
     <section
@@ -159,20 +170,38 @@ export function StudentDeadlineCountdown({
       } ${isSticky ? 'sticky top-[60px] z-20' : ''}`}
     >
       <div className="relative overflow-hidden rounded-[15px] py-3.5 pr-5 pl-4 flex items-start gap-3">
-        <span aria-hidden="true" className={`absolute inset-y-0 right-0 w-1 ${theme.stripe}`} />
+        {isSiren && (
+          <>
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-0 w-1/2 bg-gradient-to-l from-red-500/20 via-red-500/5 to-transparent animate-wird-siren-glow-red"
+            />
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-blue-600/20 via-blue-600/5 to-transparent animate-wird-siren-glow-blue"
+            />
+          </>
+        )}
 
         <span
           aria-hidden="true"
-          className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${theme.iconBg}`}
+          className={`absolute inset-y-0 right-0 ${isSiren ? 'w-1.5' : 'w-1'} ${theme.stripe}`}
+        />
+
+        <span
+          aria-hidden="true"
+          className={`relative z-10 w-9 h-9 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${theme.iconBg}`}
         >
           {urgency === 'closed' ? (
             <Lock size={17} strokeWidth={2.2} className="text-white" />
+          ) : isSiren ? (
+            <Siren size={18} strokeWidth={2.2} className="text-white" />
           ) : (
             <Clock size={18} strokeWidth={2.2} className="text-white" />
           )}
         </span>
 
-        <div className="min-w-0 flex-1">
+        <div className="relative z-10 min-w-0 flex-1">
           {urgency === 'closed' ? (
             <>
               <p className={`text-[14px] font-medium leading-snug ${theme.labelText}`}>
@@ -191,9 +220,11 @@ export function StudentDeadlineCountdown({
             <>
               <p className={`text-[14px] font-medium leading-snug ${theme.labelText}`}>
                 <span>يُغلق تسجيل الأسبوع بعد</span>
-                {urgency === 'critical' && (
+                {isSiren ? (
+                  <span className="font-bold animate-wird-siren-text"> · الساعة الأخيرة!</span>
+                ) : urgency === 'critical' ? (
                   <span className="text-[#b91c1c] font-bold"> · ينتهي قريباً</span>
-                )}
+                ) : null}
               </p>
               <p
                 className={`font-display text-[20px] font-extrabold leading-tight mt-0.5 tabular-nums ${theme.timeText}`}

@@ -395,6 +395,8 @@ export function useSupportAdmin() {
         circle: cleanCircle,
         role: 'student',
         currentSurah: deleteField(),
+        pendingTarget: deleteField(),
+        pendingTargetEffectiveDate: deleteField(),
         targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
         target: {
           ...input.target,
