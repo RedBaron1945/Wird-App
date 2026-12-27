@@ -93,9 +93,12 @@ index.html
 | أغيّر نصوص التذكير التلقائي         | من لوحة الدعم الفني (تبويب الإشعارات) — بدون كود         |
 | أغيّر مصدر المصحف                   | `src/services/quranApi.ts`                               |
 | أغيّر منطق استثناءات التأخير        | `src/services/lateExceptions.ts` **و** `firestore.rules` |
+| أغيّر مستويات السلسلة وعباراتها     | `src/utils/streakLevels.ts`                              |
+| أغيّر النصوص التحفيزية              | `src/data/motivationalQuotes.ts`                         |
 
 > **مهم:** معرّفات الحسابات المرتبطة (UIDs) يجب أن تتطابق في 3 أماكن:
 > `src/data/linkedAccounts.ts` و `firestore.rules` و `cloudflare-worker/worker.js`.
+> مشرف حلقة «بصائر» (`BASAIR_SUPERVISOR_UID`) مكتوب في الملفين الأولين فقط؛ والـ Worker يتعرّف عليه من مستنده في `supervisors`.
 
 ---
 

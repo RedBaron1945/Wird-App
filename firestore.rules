@@ -10,9 +10,13 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == 'lSInGaCCBYaIs78ixqdmn7woXdu2';
     }
 
-    // المشرف الأصلي (معرّفه ثابت) — يُنشئ مستنده بنفسه عند أول دخول
+    // المشرفون المرتبطون (معرّفاتهم ثابتة) — كل منهم يُنشئ مستنده بنفسه عند أول دخول:
+    // مشرف «تكوين النسيم» ومشرف «بصائر»
     function isLegacySupervisor() {
-      return isSignedIn() && request.auth.uid == 'YBmWBJx8zMftVQ0CvwMvrC0y6jj2';
+      return isSignedIn() && request.auth.uid in [
+        'YBmWBJx8zMftVQ0CvwMvrC0y6jj2',
+        'XZsnEvtEdPYmbifBxozAMxhT0oD2'
+      ];
     }
 
     // مشرف = المشرف الأصلي، أو حساب أنشأه الدعم في supervisors وغير معطَّل
@@ -39,7 +43,16 @@ service cloud.firestore {
     // ولا ترقية دوره (الدور في مستند الطالب يبقى student)
     function isSafeStudentSelfWrite() {
       return request.resource.data.get('disabled', false) != true &&
-        request.resource.data.get('role', 'student') == 'student';
+        request.resource.data.get('role', 'student') == 'student' &&
+        hasValidStreakFields();
+    }
+
+    // حقول السلسلة المحفوظة للعرض (يكتبها الطالب): أعداد صحيحة معقولة وتاريخ نصي قصير
+    function hasValidStreakFields() {
+      let d = request.resource.data;
+      return (!('streakCurrent' in d) || (d.streakCurrent is int && d.streakCurrent >= 0 && d.streakCurrent <= 1000)) &&
+        (!('streakBest' in d) || (d.streakBest is int && d.streakBest >= 0 && d.streakBest <= 1000)) &&
+        (!('streakUpdatedAt' in d) || (d.streakUpdatedAt is string && d.streakUpdatedAt.size() <= 40));
     }
 
     function isValidDateISO(dateStr) {
