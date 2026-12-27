@@ -30,9 +30,12 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { sanitizeWirdEntryForFirestore } from '../services/firestoreCleanup';
 import {
+  BASAIR_SEED_DOC_ID,
+  markBasairSeedDoneLocal,
   markLinkedStudentsSeedDoneLocal,
   migrateStudentTargetsIfNeeded,
   SEED_DOC_ID,
+  seedBasairCircleOnce,
   seedMissingLinkedStudentsOnce,
 } from '../services/seedLinkedStudents';
 import {
@@ -146,19 +149,15 @@ export function useSupportAdmin() {
           normalizeCircleDoc(d.id, d.data() as Record<string, unknown>),
         );
 
+        const loadedSupervisors = supSnap.docs.map((d) =>
+          normalizeSupervisorDoc(d.id, d.data() as Record<string, unknown>),
+        );
+
         const newlySeeded = await seedMissingLinkedStudentsOnce({
           role: 'support',
           existingStudentIds: new Set(loadedStudents.map((s) => s.id)),
           existingCircles: loadedCircles,
         });
-        void migrateStudentTargetsIfNeeded(
-          stuSnap.docs.map((d) => ({
-            id: d.id,
-            rawData: d.data() as Record<string, unknown>,
-          })),
-        );
-        if (!active) return;
-
         const mergedStudentsMap = new Map(loadedStudents.map((s) => [s.id, s]));
         for (const seeded of newlySeeded) {
           if (!mergedStudentsMap.has(seeded.id)) {
@@ -166,9 +165,25 @@ export function useSupportAdmin() {
           }
         }
 
-        const loadedSupervisors = supSnap.docs.map((d) =>
-          normalizeSupervisorDoc(d.id, d.data() as Record<string, unknown>),
+        const basairSeed = await seedBasairCircleOnce({
+          role: 'support',
+          existingStudentIds: new Set(mergedStudentsMap.keys()),
+          existingSupervisorIds: new Set(loadedSupervisors.map((s) => s.id)),
+          existingCircles: loadedCircles,
+        });
+        for (const seeded of basairSeed.students) {
+          if (!mergedStudentsMap.has(seeded.id)) {
+            mergedStudentsMap.set(seeded.id, seeded);
+          }
+        }
+
+        void migrateStudentTargetsIfNeeded(
+          stuSnap.docs.map((d) => ({
+            id: d.id,
+            rawData: d.data() as Record<string, unknown>,
+          })),
         );
+        if (!active) return;
 
         const hasOldSupervisor = loadedSupervisors.some((s) => s.id === DEPRECATED_SUPERVISOR_UID);
         const hasNewSupervisor = loadedSupervisors.some((s) => s.id === SUPERVISOR_UID);
@@ -231,12 +246,24 @@ export function useSupportAdmin() {
             createdAt: new Date().toISOString(),
           });
         }
+        if (
+          basairSeed.circle &&
+          !mergedCircles.some((c) => c.name.trim() === basairSeed.circle!.name.trim())
+        ) {
+          mergedCircles.push(basairSeed.circle);
+        }
 
         const cleanedSupervisors = loadedSupervisors.filter(
           (s) => s.id !== DEPRECATED_SUPERVISOR_UID,
         );
         if (shouldEnsureNewSupervisor) {
           cleanedSupervisors.push({ ...LINKED_SUPERVISORS[SUPERVISOR_UID] });
+        }
+        if (
+          basairSeed.supervisor &&
+          !cleanedSupervisors.some((s) => s.id === basairSeed.supervisor!.id)
+        ) {
+          cleanedSupervisors.push(basairSeed.supervisor);
         }
 
         setStudents(
@@ -552,6 +579,14 @@ export function useSupportAdmin() {
         },
         { merge: true },
       );
+      baseBatch.set(
+        doc(db, 'settings', BASAIR_SEED_DOC_ID),
+        {
+          seededAt: new Date().toISOString(),
+          lockedAfterDelete: true,
+        },
+        { merge: true },
+      );
 
       if (role === 'supervisor') {
         for (const circle of circles) {
@@ -564,6 +599,7 @@ export function useSupportAdmin() {
       try {
         await baseBatch.commit();
         markLinkedStudentsSeedDoneLocal();
+        markBasairSeedDoneLocal();
 
         if (role === 'student' && deleteEntries) {
           // جلب سجلات هذا الطالب فقط عبر الفهرس الأساسي قبل الحذف لضمان الحذف الكامل

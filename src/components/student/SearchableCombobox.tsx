@@ -298,8 +298,8 @@ export function SearchableCombobox<T extends string | number>({
           onKeyDown={handleKeyDown}
           className={`w-full bg-transparent font-semibold text-[#0D1117] placeholder:text-neutral-500 focus:outline-none truncate ${
             compact
-              ? 'min-h-[38px] text-[12px] pr-2 pl-0.5'
-              : `min-h-[42px] text-xs sm:text-sm ${isOpen ? 'pr-2 pl-1' : 'pr-3 pl-1'}`
+              ? 'min-h-[38px] text-[16px] sm:text-[12px] pr-2 pl-0.5'
+              : `min-h-[42px] text-[16px] sm:text-sm ${isOpen ? 'pr-2 pl-1' : 'pr-3 pl-1'}`
           } ${inputClassName}`}
         />
 

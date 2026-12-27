@@ -31,7 +31,8 @@ interface WirdContextValue {
   hasLateException: (studentId: string, dateISO: string) => boolean;
   loadedSinceDate: string;
   loadingOlderEntries: boolean;
-  loadOlderEntries: (targetDateISO?: string) => Promise<void>;
+  entriesSynced: boolean;
+  loadOlderEntries: (targetDateISO?: string) => Promise<number>;
   login: (email: string, password: string) => Promise<LoginResult>;
   logout: () => Promise<void>;
   submitWirdEntry: (studentId: string, date: string, payload: WirdEntryPayload) => Promise<boolean>;
@@ -41,7 +42,11 @@ interface WirdContextValue {
     options?: { effectiveDate?: string; clearPending?: boolean },
   ) => Promise<void>;
   getEntryForDate: (studentId: string, date: string) => DailyWirdEntry | undefined;
-  getStudentStats: (studentId: string, referenceDate?: string) => StudentStats | undefined;
+  getStudentStats: (
+    studentId: string,
+    referenceDate?: string,
+    todayISO?: string,
+  ) => StudentStats | undefined;
 }
 
 // السياق نفسه (قيمته null خارج WirdProvider)
@@ -61,6 +66,7 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
     lateExceptions,
     loadedSinceDate,
     loadingOlderEntries,
+    entriesSynced,
     loadOlderEntries,
     firestoreWarning,
     clearWarning,
@@ -134,16 +140,20 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
   );
 
   const getStudentStats = useCallback(
-    (studentId: string, referenceDate: string = getTodayISO()) => {
+    (
+      studentId: string,
+      referenceDate: string = getTodayISO(),
+      todayISO: string = getTodayISO(),
+    ) => {
       const student =
         students.find((s) => s.id === studentId) ??
         (syncedUser?.role === 'student' && syncedUser.profile.id === studentId
           ? syncedUser.profile
           : undefined);
       if (!student) return undefined;
-      return computeStudentStats(student, entries, referenceDate);
+      return computeStudentStats(student, entries, referenceDate, loadedSinceDate, todayISO);
     },
-    [students, entries, syncedUser],
+    [students, entries, syncedUser, loadedSinceDate],
   );
 
   const value = useMemo<WirdContextValue>(
@@ -160,6 +170,7 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
       hasLateException,
       loadedSinceDate,
       loadingOlderEntries,
+      entriesSynced,
       loadOlderEntries,
       login,
       logout,
@@ -181,6 +192,7 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
       hasLateException,
       loadedSinceDate,
       loadingOlderEntries,
+      entriesSynced,
       loadOlderEntries,
       login,
       logout,

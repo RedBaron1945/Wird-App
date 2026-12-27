@@ -22,7 +22,13 @@ import {
   getArabicDayShort,
   getDayNumber,
 } from '../../utils/wirdFormat';
+import {
+  formatRemainingDaysArabic,
+  getDailyStreakPhrase,
+  getStreakLevelProgress,
+} from '../../utils/streakLevels';
 import { getEntryTotalPages } from '../../utils/wirdStats';
+import { StreakFlame } from '../common/StreakFlame';
 
 interface StudentRecentDaysCardProps {
   todayISO: string;
@@ -31,6 +37,7 @@ interface StudentRecentDaysCardProps {
   selectedDayEntry?: DailyWirdEntry;
   streakDays: number;
   bestStreakDays?: number;
+  isNewRecord?: boolean;
   todayDayStatus?: DayRecordingStatus;
   getEntryForDate: (dateStr: string) => DailyWirdEntry | undefined;
   getDateLockReason?: (dateStr: string) => StudentDateLockReason;
@@ -74,6 +81,7 @@ export function StudentRecentDaysCard({
   selectedDayEntry,
   streakDays,
   bestStreakDays = 0,
+  isNewRecord = false,
   todayDayStatus,
   getEntryForDate,
   getDateLockReason,
@@ -110,6 +118,11 @@ export function StudentRecentDaysCard({
   })();
 
   const showBestStreak = bestStreakDays > streakDays && bestStreakDays > 0;
+  const streakProgress = getStreakLevelProgress(streakDays);
+  const streakLevel = streakProgress?.current ?? null;
+  const dailyStreakPhrase = streakLevel
+    ? getDailyStreakPhrase(streakLevel, streakDays, todayISO)
+    : null;
 
   const doneFlags = last7Dates.map((dateStr) => {
     const entry = getEntryForDate(dateStr);
@@ -131,16 +144,27 @@ export function StudentRecentDaysCard({
       aria-label="آخر 7 أيام"
       className="bg-white border border-neutral-200/90 rounded-3xl p-5 sm:p-6 space-y-4"
     >
-      <div className="space-y-1.5">
+      <div className="space-y-2">
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2 flex-wrap min-w-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap min-w-0">
             <h2 className="font-display text-base font-bold text-[#0D1117]">آخر 7 أيام</h2>
-            {streakDays > 0 && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-amber-50 border border-amber-200/80 text-amber-900 text-xs font-medium tabular-nums whitespace-nowrap">
-                <span aria-hidden="true" className="animate-wird-flame">
-                  🔥
-                </span>
+            {streakDays > 0 && streakLevel && (
+              <span
+                title={streakLevel.name}
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg border text-xs font-semibold tabular-nums whitespace-nowrap"
+                style={{
+                  backgroundColor: streakLevel.badgeBg,
+                  borderColor: streakLevel.badgeBorder,
+                  color: streakLevel.badgeText,
+                }}
+              >
+                <StreakFlame level={streakLevel.id} size="sm" />
                 <span>{formatConsecutiveStreakArabic(streakDays)}</span>
+              </span>
+            )}
+            {isNewRecord && streakDays > 0 && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[#fefce8] border border-[#fde68a] text-[#b45309] text-[11px] font-bold whitespace-nowrap">
+                🏆 رقم قياسي جديد!
               </span>
             )}
           </div>
@@ -152,6 +176,49 @@ export function StudentRecentDaysCard({
             عرض الكل
           </button>
         </div>
+
+        {/* العبارة التحفيزية اليومية وشريط التقدم نحو المستوى التالي */}
+        {streakDays > 0 && streakLevel && streakProgress && (
+          <div className="space-y-1.5">
+            {dailyStreakPhrase && (
+              <p
+                className="text-xs font-semibold leading-snug"
+                style={{ color: streakLevel.badgeText }}
+              >
+                {dailyStreakPhrase}
+              </p>
+            )}
+
+            {streakProgress.next ? (
+              <div className="space-y-1">
+                <p className="text-[11px] text-[#6b7280] tabular-nums">
+                  باقي {formatRemainingDaysArabic(streakProgress.remainingDays)} على{' '}
+                  <span className="font-semibold" style={{ color: streakProgress.next.badgeText }}>
+                    {streakProgress.next.name}
+                  </span>
+                </p>
+                <div
+                  className="w-full h-1 rounded-full bg-[#f3f4f6] overflow-hidden"
+                  role="progressbar"
+                  aria-valuenow={streakProgress.progressPercent}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={`التقدم نحو ${streakProgress.next.name}`}
+                >
+                  <div
+                    className="h-full rounded-full transition-[width] duration-300"
+                    style={{
+                      width: `${Math.max(4, streakProgress.progressPercent)}%`,
+                      backgroundColor: streakProgress.next.progressColor,
+                    }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <p className="text-[11px] font-semibold text-[#b45309]">أنت في أعلى مستوى 🏅</p>
+            )}
+          </div>
+        )}
 
         <p className="text-xs text-[#4b5563] tabular-nums flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
           <span>{dynamicMessage}</span>

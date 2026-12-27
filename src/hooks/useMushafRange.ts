@@ -96,6 +96,9 @@ export function useMushafRange({
     token: number;
   } | null>(() => (initialStartVerse ? { verseKey: initialStartVerse.verseKey, token: 1 } : null));
 
+  const [selectingSurahId, setSelectingSurahId] = useState<number | null>(null);
+  const surahSelectSeqRef = useRef<number>(0);
+
   const lastVerseTapRef = useRef<{
     verseKey: string;
     time: number;
@@ -367,11 +370,15 @@ export function useMushafRange({
     }
   };
 
-  const selectAyahDropdown = async (newAyahNum: number) => {
+  const selectAyahDropdown = async (newAyahNum: number, chapterIdOverride?: number) => {
+    const targetChapterId = chapterIdOverride ?? dropdownChapterId;
+    if (chapterIdOverride !== undefined) {
+      setDropdownChapterId(chapterIdOverride);
+    }
     setDropdownAyahNum(newAyahNum);
     if (!chapters.length) return;
     try {
-      const sel = await getVerseSelectionByKey(dropdownChapterId, newAyahNum, chapters);
+      const sel = await getVerseSelectionByKey(targetChapterId, newAyahNum, chapters);
       setCurrentPage(sel.pageNumber);
       applyVerseSelection(sel);
       triggerScrollToVerse(sel.verseKey);
@@ -410,6 +417,98 @@ export function useMushafRange({
       pageNumber: last.pageNumber,
     });
     setPickingSlot('start');
+  };
+
+  // تحديد السورة كاملة من أول آية حتى آخر آية في السورة
+  const selectWholeSurah = async (chapterId: number) => {
+    const chapter = chapters.find((c) => c.id === chapterId);
+    if (!chapter || chapter.versesCount <= 0) return;
+
+    const seq = ++surahSelectSeqRef.current;
+    lastVerseTapRef.current = null;
+
+    const buildFromSummary = (summary: {
+      verseId: number;
+      verseKey: string;
+      chapterId: number;
+      verseNumber: number;
+      pageNumber: number;
+    }): VerseSelection => ({
+      verseId: summary.verseId,
+      verseKey: summary.verseKey,
+      chapterId: summary.chapterId,
+      chapterNameArabic: chapter.nameArabic,
+      verseNumber: summary.verseNumber,
+      pageNumber: summary.pageNumber,
+    });
+
+    // مسار فوري إذا كانت السورة بأكملها ضمن الصفحة المعروضة حاليًا
+    if (
+      pageData &&
+      pageData.pageNumber === chapter.startPage &&
+      chapter.startPage === chapter.endPage
+    ) {
+      const firstSummary = pageData.verses.find(
+        (v) => v.chapterId === chapterId && v.verseNumber === 1,
+      );
+      const lastSummary = pageData.verses.find(
+        (v) => v.chapterId === chapterId && v.verseNumber === chapter.versesCount,
+      );
+      if (firstSummary && lastSummary) {
+        setStartVerse(buildFromSummary(firstSummary));
+        setEndVerse(buildFromSummary(lastSummary));
+        setDropdownChapterId(chapterId);
+        setDropdownAyahNum(1);
+        setPickingSlot('start');
+        return;
+      }
+    }
+
+    setSelectingSurahId(chapterId);
+    try {
+      const [startPageData, endPageData] = await Promise.all([
+        pageData && pageData.pageNumber === chapter.startPage
+          ? Promise.resolve(pageData)
+          : getMushafPage(chapter.startPage),
+        chapter.endPage === chapter.startPage
+          ? pageData && pageData.pageNumber === chapter.startPage
+            ? Promise.resolve(pageData)
+            : getMushafPage(chapter.startPage)
+          : pageData && pageData.pageNumber === chapter.endPage
+            ? Promise.resolve(pageData)
+            : getMushafPage(chapter.endPage),
+      ]);
+
+      const firstSummary = startPageData.verses.find(
+        (v) => v.chapterId === chapterId && v.verseNumber === 1,
+      );
+      const lastSummary = endPageData.verses.find(
+        (v) => v.chapterId === chapterId && v.verseNumber === chapter.versesCount,
+      );
+
+      const [startSel, endSel] = await Promise.all([
+        firstSummary
+          ? Promise.resolve(buildFromSummary(firstSummary))
+          : getVerseSelectionByKey(chapterId, 1, chapters),
+        lastSummary
+          ? Promise.resolve(buildFromSummary(lastSummary))
+          : getVerseSelectionByKey(chapterId, chapter.versesCount, chapters),
+      ]);
+
+      if (surahSelectSeqRef.current !== seq) return;
+      setStartVerse(startSel);
+      setEndVerse(endSel);
+      setDropdownChapterId(chapterId);
+      setDropdownAyahNum(1);
+      setPickingSlot('start');
+    } catch (err) {
+      if (surahSelectSeqRef.current !== seq) return;
+      setError(err instanceof Error ? err.message : 'تعذّر تحديد السورة كاملة.');
+    } finally {
+      if (surahSelectSeqRef.current === seq) {
+        setSelectingSurahId(null);
+      }
+    }
   };
 
   const resetSelection = () => {
@@ -488,6 +587,8 @@ export function useMushafRange({
     selectAyahDropdown,
     jumpToVerse,
     selectWholePage,
+    selectWholeSurah,
+    selectingSurahId,
     clearStartVerse,
     clearEndVerse,
     resetSelection,

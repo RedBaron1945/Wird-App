@@ -1,14 +1,20 @@
 /**
  * المنسق الرئيسي للوحة الطالب؛ يركّب شريط التنقل والمكونات الفرعية ويدير حالة العرض والتبويبات.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { doc, setDoc } from 'firebase/firestore';
 import { useWird } from '../../context/WirdContext';
+import { db } from '../../firebase';
 import { StudentProfile, VerseSelection, WIRD_CATEGORIES, WirdCategoryKey } from '../../types';
+import { getStreakLevel, getStreakLevelRank, StreakLevel } from '../../utils/streakLevels';
+import { getServerNowMs, subscribeServerTimeOffset } from '../../services/serverTime';
 import {
   evaluateWeeklyDeadline,
   getDayStatus,
   getMostRecentAllowedWirdDate,
   getStudentDateLockReason,
+  getWeekAllowedDates,
+  getWeekSundayISO,
   isAllowedWirdDay,
 } from '../../utils/wirdDeadline';
 import {
@@ -28,6 +34,8 @@ import { AppFooter } from '../common/AppFooter';
 import { DashboardHeader } from '../common/DashboardHeader';
 import { FirestoreRulesBanner } from '../common/FirestoreRulesBanner';
 import { ToastBanner } from '../common/ToastBanner';
+import { MotivationCarousel } from './MotivationCarousel';
+import { StreakCelebrationModal } from './StreakCelebrationModal';
 import { StudentCalendarModal } from './StudentCalendarModal';
 import { StudentDeadlineCountdown } from './StudentDeadlineCountdown';
 import { StudentHistoryTab } from './StudentHistoryTab';
@@ -38,6 +46,41 @@ import { WirdRecordModal } from './WirdRecordModal';
 
 // تبويبات الطالب: الرئيسية والسجل
 type StudentTab = 'home' | 'history';
+const MAX_STREAK_AUTO_LOADS = 12;
+const STREAK_SEEN_KEY_PREFIX = 'wird_streak_level_seen_v1:';
+const STREAK_NEW_RECORD_KEY_PREFIX = 'wird_streak_new_record_v1:';
+const NEW_RECORD_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+interface StoredNewRecord {
+  best: number;
+  achievedAt: string;
+}
+
+function readStoredNewRecord(uid: string): StoredNewRecord | null {
+  try {
+    const raw = window.localStorage.getItem(`${STREAK_NEW_RECORD_KEY_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredNewRecord>;
+    if (
+      typeof parsed.best === 'number' &&
+      parsed.best > 0 &&
+      typeof parsed.achievedAt === 'string'
+    ) {
+      return { best: parsed.best, achievedAt: parsed.achievedAt };
+    }
+  } catch {
+    // تجاهل أخطاء التخزين المحلي
+  }
+  return null;
+}
+
+function writeStoredNewRecord(uid: string, record: StoredNewRecord) {
+  try {
+    window.localStorage.setItem(`${STREAK_NEW_RECORD_KEY_PREFIX}${uid}`, JSON.stringify(record));
+  } catch {
+    // تجاهل أخطاء التخزين المحلي
+  }
+}
 
 // لوحة الطالب: الإحصائيات، الأسبوع الحالي، السجل، ونافذة تسجيل الورد
 export function StudentDashboard({ student }: { student: StudentProfile }) {
@@ -48,18 +91,25 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
     hasLateException,
     loadedSinceDate,
     loadingOlderEntries,
+    entriesSynced,
     loadOlderEntries,
     submitWirdEntry,
     getEntryForDate,
     getStudentStats,
   } = useWird();
 
-  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  const [nowTick, setNowTick] = useState<number>(() => getServerNowMs());
 
-  // تحديث «الوقت الحالي» كل 30 ثانية لتحديث حالة المهلة
+  // تحديث «الوقت الحالي» (بتوقيت الخادم) كل 30 ثانية وعند تحديث فرق التوقيت، لتحديث حالة المهلة
   useEffect(() => {
-    const timer = window.setInterval(() => setNowTick(Date.now()), 30000);
-    return () => window.clearInterval(timer);
+    const unsubscribe = subscribeServerTimeOffset(() => {
+      setNowTick(getServerNowMs());
+    });
+    const timer = window.setInterval(() => setNowTick(getServerNowMs()), 30000);
+    return () => {
+      unsubscribe();
+      window.clearInterval(timer);
+    };
   }, []);
 
   const deadlineEval = useMemo(
@@ -121,7 +171,24 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
   const [calendarYear, setCalendarYear] = useState<number>(() => todayDateObj.getFullYear());
   const [calendarMonth, setCalendarMonth] = useState<number>(() => todayDateObj.getMonth());
 
-  const stats = getStudentStats(student.id, selectedDay);
+  const [celebrationState, setCelebrationState] = useState<{
+    level: StreakLevel;
+    days: number;
+  } | null>(null);
+  const [isNewRecord, setIsNewRecord] = useState<boolean>(false);
+  const [streakAutoLoadExhausted, setStreakAutoLoadExhausted] = useState<boolean>(false);
+
+  const streakAutoLoadsRef = useRef<number>(0);
+  const lastWrittenStreakKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    streakAutoLoadsRef.current = 0;
+    lastWrittenStreakKeyRef.current = null;
+    setStreakAutoLoadExhausted(false);
+    setCelebrationState(null);
+  }, [student.id]);
+
+  const stats = getStudentStats(student.id, selectedDay, todayISO);
   const todayEntry = getEntryForDate(student.id, todayISO);
   const selectedDayEntry = getEntryForDate(student.id, selectedDay);
 
@@ -173,6 +240,16 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
     }
     return set;
   }, [studentEntries]);
+
+  const currentWeekAllowedDates = useMemo(
+    () => getWeekAllowedDates(getWeekSundayISO(todayISO)),
+    [todayISO],
+  );
+
+  const hasCompletedAllWeekDays = useMemo(
+    () => currentWeekAllowedDates.every((dateStr) => loggedDateSet.has(dateStr)),
+    [currentWeekAllowedDates, loggedDateSet],
+  );
 
   const missedRecordableDays = useMemo(() => {
     return last7Dates
@@ -243,6 +320,149 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
       void loadOlderEntries(monthStartISO);
     }
   }, [isCalendarOpen, calendarYear, calendarMonth, loadedSinceDate, loadOlderEntries]);
+
+  const streakDays = stats?.streakDays ?? 0;
+  const bestStreakDays = stats?.bestStreakDays ?? 0;
+  const streakReachedLoadedEdge = Boolean(stats?.streakReachedLoadedEdge);
+
+  // تحميل 30 يومًا أقدم تلقائيًا عند وصول السلسلة لأقدم تاريخ محمّل (بحد أقصى 12 مرة)
+  useEffect(() => {
+    if (!entriesSynced || loadingOlderEntries) return;
+    if (!streakReachedLoadedEdge || streakAutoLoadExhausted) return;
+    if (streakAutoLoadsRef.current >= MAX_STREAK_AUTO_LOADS) {
+      setStreakAutoLoadExhausted(true);
+      return;
+    }
+
+    let cancelled = false;
+    streakAutoLoadsRef.current += 1;
+    void loadOlderEntries().then((fetchedCount) => {
+      if (cancelled) return;
+      if (fetchedCount === 0 || streakAutoLoadsRef.current >= MAX_STREAK_AUTO_LOADS) {
+        setStreakAutoLoadExhausted(true);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    entriesSynced,
+    loadingOlderEntries,
+    streakReachedLoadedEdge,
+    streakAutoLoadExhausted,
+    loadedSinceDate,
+    loadOlderEntries,
+  ]);
+
+  const isStreakSettled =
+    entriesSynced && !loadingOlderEntries && (!streakReachedLoadedEdge || streakAutoLoadExhausted);
+
+  // التحقق من الرقم القياسي الجديد (تجاوز أفضل سلسلة محفوظة، وتبقى الشارة لمدة أسبوع)
+  useEffect(() => {
+    if (!isStreakSettled) return;
+
+    const savedBest = typeof student.streakBest === 'number' ? student.streakBest : undefined;
+    const stored = readStoredNewRecord(student.id);
+
+    if (savedBest !== undefined && savedBest > 0 && streakDays > savedBest) {
+      const nextRecord: StoredNewRecord = {
+        best: streakDays,
+        achievedAt: new Date().toISOString(),
+      };
+      writeStoredNewRecord(student.id, nextRecord);
+      setIsNewRecord(true);
+      return;
+    }
+
+    if (stored && streakDays > 0 && streakDays >= stored.best) {
+      const elapsed = Date.now() - Date.parse(stored.achievedAt);
+      if (Number.isFinite(elapsed) && elapsed >= 0 && elapsed <= NEW_RECORD_WINDOW_MS) {
+        setIsNewRecord(true);
+        return;
+      }
+    }
+
+    setIsNewRecord(false);
+  }, [isStreakSettled, student.id, student.streakBest, streakDays]);
+
+  // حفظ نسخة للعرض فقط في مستند الطالب students/{uid} عند تغيّر القيم لتوفير الكتابات
+  useEffect(() => {
+    if (!isStreakSettled) return;
+
+    const savedCurrent =
+      typeof student.streakCurrent === 'number' ? student.streakCurrent : undefined;
+    const savedBest = typeof student.streakBest === 'number' ? student.streakBest : 0;
+    const nextBest = Math.max(savedBest, bestStreakDays, streakDays);
+
+    const valuesChanged =
+      savedCurrent !== streakDays ||
+      student.streakBest !== nextBest ||
+      (streakDays > 0 && !student.streakUpdatedAt);
+
+    if (!valuesChanged) return;
+
+    const writeKey = `${student.id}:${streakDays}:${nextBest}`;
+    if (lastWrittenStreakKeyRef.current === writeKey) return;
+    lastWrittenStreakKeyRef.current = writeKey;
+
+    void setDoc(
+      doc(db, 'students', student.id),
+      {
+        streakCurrent: streakDays,
+        streakBest: nextBest,
+        streakUpdatedAt: new Date().toISOString(),
+      },
+      { merge: true },
+    ).catch(() => {
+      // تجاهل بهدوء عند تعذّر الكتابة
+    });
+  }, [
+    isStreakSettled,
+    student.id,
+    student.streakCurrent,
+    student.streakBest,
+    student.streakUpdatedAt,
+    streakDays,
+    bestStreakDays,
+  ]);
+
+  // الاحتفال مرة واحدة فقط عند الوصول لأول مرة إلى مستوى «نار» فأعلى (دون احتفال عند أول تحميل أو هبوط)
+  useEffect(() => {
+    if (!isStreakSettled) return;
+
+    const storageKey = `${STREAK_SEEN_KEY_PREFIX}${student.id}`;
+    const currentLevel = getStreakLevel(streakDays);
+
+    let rawSeen: string | null = null;
+    try {
+      rawSeen = window.localStorage.getItem(storageKey);
+    } catch {
+      return;
+    }
+
+    // أول تحميل للطالب على هذا الجهاز: احفظ المستوى الحالي فقط دون نافذة احتفال
+    if (rawSeen === null) {
+      try {
+        window.localStorage.setItem(storageKey, currentLevel ? currentLevel.id : 'none');
+      } catch {
+        // تجاهل
+      }
+      return;
+    }
+
+    if (!currentLevel || currentLevel.rank < 1) return;
+
+    const seenRank = getStreakLevelRank(rawSeen);
+    if (currentLevel.rank > seenRank) {
+      try {
+        window.localStorage.setItem(storageKey, currentLevel.id);
+      } catch {
+        // تجاهل
+      }
+      setCelebrationState({ level: currentLevel, days: streakDays });
+    }
+  }, [isStreakSettled, student.id, streakDays]);
 
   const shiftCalendarMonth = (delta: number) => {
     const next = new Date(calendarYear, calendarMonth + delta, 1);
@@ -363,8 +583,11 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
 
         <StudentDeadlineCountdown
           settings={deadlineSettings}
-          onCutoffBoundary={() => setNowTick(Date.now())}
+          hasCompletedAllWeekDays={hasCompletedAllWeekDays}
+          onCutoffBoundary={() => setNowTick(getServerNowMs())}
         />
+
+        {activeTab === 'home' && <MotivationCarousel />}
 
         {activeTab === 'home' ? (
           <div className="space-y-4">
@@ -395,6 +618,7 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
               selectedDayEntry={selectedDayEntry}
               streakDays={stats.streakDays}
               bestStreakDays={stats.bestStreakDays}
+              isNewRecord={isNewRecord}
               todayDayStatus={todayDayStatus}
               getEntryForDate={getStudentEntryForDate}
               getDateLockReason={getLockReason}
@@ -480,6 +704,14 @@ export function StudentDashboard({ student }: { student: StudentProfile }) {
         getDateLockReason={getLockReason}
         deadlineNotice={deadlineNotice}
         onSubmit={handleWirdSubmit}
+      />
+
+      <StreakCelebrationModal
+        isOpen={Boolean(celebrationState)}
+        level={celebrationState?.level ?? null}
+        streakDays={celebrationState?.days ?? streakDays}
+        todayISO={todayISO}
+        onClose={() => setCelebrationState(null)}
       />
     </div>
   );

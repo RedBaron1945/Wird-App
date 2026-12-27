@@ -1,9 +1,9 @@
 /**
  * تبويب الإشعارات المخصصة والتلقائية في لوحة الدعم الفني.
- * يتيح إرسال إشعارات مخصصة (للجميع، فئة، حلقة، أو فرد) وضبط التذكيرات التلقائية ومراجعة سجل الإرسال.
+ * يتضمن عدّاد المستلمين وتأكيد الإرسال للجميع، عدّاد الأحرف والمعاينة، وتجميع الإشعارات المتطابقة في السجل.
  */
 import { FormEvent, useEffect, useMemo, useState } from 'react';
-import { Bell, BellRing, Bot, Save, Send, Sparkles, Trash2 } from 'lucide-react';
+import { Bell, BellRing, Bot, ChevronDown, Save, Send, Sparkles, Trash2 } from 'lucide-react';
 import { PushActivationModal, PushRecipientCandidate } from '../common/PushActivationModal';
 import { PushDiagnosticsCard } from './PushDiagnosticsCard';
 import {
@@ -12,7 +12,9 @@ import {
   StudentProfile,
   SupervisorProfile,
 } from '../../types';
-import { formatArabicDateTime } from '../../utils/wirdFormat';
+import { SupportConfirmModal } from './SupportConfirmModal';
+import { SupportRowMenu } from './SupportRowMenu';
+import { formatDateTimeLatin, toLatinDigits } from './supportUtils';
 
 interface SupportNotificationsTabProps {
   students: StudentProfile[];
@@ -24,7 +26,7 @@ interface SupportNotificationsTabProps {
   onLoadMoreNotifs?: () => void;
   autoSettings: AutoNotificationSettings;
   onSendCustom: (input: { title: string; body: string; recipientId: string }) => Promise<void>;
-  onDeleteNotification: (id: string) => Promise<void>;
+  onRequestDeleteNotifications: (ids: string[], label: string) => void;
   onSaveAutoSettings: (settings: AutoNotificationSettings) => Promise<void>;
   onTriggerMissingReminderNow: (
     config: AutoNotificationSettings['dailyMissingReminder'],
@@ -49,6 +51,24 @@ const QUICK_PRESETS = [
     body: 'نشكر لكم التزامكم المستمر بالورد القرآني، نسأل الله أن يجعله في موازين حسناتكم.',
   },
 ];
+interface GroupedNotificationRow {
+  key: string;
+  items: AppNotification[];
+  primary: AppNotification;
+  isBatch: boolean;
+  isBroadcast: boolean;
+  totalRecipients: number;
+  readCount: number;
+}
+
+function isBroadcastTarget(target: string): boolean {
+  return (
+    target === 'all' ||
+    target === 'role:student' ||
+    target === 'role:supervisor' ||
+    target.startsWith('circle:')
+  );
+}
 
 // تبويب الإشعارات للدعم الفني: إرسال إشعار، إعداد التذكيرات التلقائية، وسجل المرسَل
 export function SupportNotificationsTab({
@@ -61,7 +81,7 @@ export function SupportNotificationsTab({
   onLoadMoreNotifs,
   autoSettings,
   onSendCustom,
-  onDeleteNotification,
+  onRequestDeleteNotifications,
   onSaveAutoSettings,
   onTriggerMissingReminderNow,
 }: SupportNotificationsTabProps) {
@@ -73,6 +93,10 @@ export function SupportNotificationsTab({
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
+  const [confirmBroadcastOpen, setConfirmBroadcastOpen] = useState(false);
+
+  // حالة توسعة المجموعات في السجل
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
 
   // حالة الإشعارات التلقائية
   const [dailyEnabled, setDailyEnabled] = useState(autoSettings.dailyMissingReminder.enabled);
@@ -98,6 +122,9 @@ export function SupportNotificationsTab({
     setPreTitle(autoSettings.preDeadlineReminder.title);
     setPreBody(autoSettings.preDeadlineReminder.bodyTemplate);
   }, [autoSettings]);
+
+  const activeStudents = useMemo(() => students.filter((s) => !s.disabled), [students]);
+  const activeSupervisors = useMemo(() => supervisors.filter((s) => !s.disabled), [supervisors]);
 
   const userNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -135,16 +162,108 @@ export function SupportNotificationsTab({
   };
 
   // إرسال إشعار مكتوب يدويًا
-  const handleSendCustom = async (e: FormEvent) => {
-    e.preventDefault();
+  const countTargetRecipients = (target: string): number => {
+    if (target === 'all') {
+      return activeStudents.length + activeSupervisors.length;
+    }
+    if (target === 'role:student') return activeStudents.length;
+    if (target === 'role:supervisor') return activeSupervisors.length;
+    if (target.startsWith('circle:')) {
+      const circleName = target.slice(7);
+      return activeStudents.filter((s) => s.circle === circleName).length;
+    }
+    return 1;
+  };
+
+  const selectedReachText = useMemo(() => {
+    if (recipientId === 'role:student') {
+      return toLatinDigits(`سيصل إلى ${activeStudents.length} طالباً`);
+    }
+    if (recipientId === 'role:supervisor') {
+      return toLatinDigits(`سيصل إلى ${activeSupervisors.length} مشرفاً`);
+    }
+    if (recipientId === 'all') {
+      return toLatinDigits(
+        `سيصل إلى ${activeStudents.length} طالباً و${activeSupervisors.length} مشرفاً`,
+      );
+    }
+    if (recipientId.startsWith('circle:')) {
+      const cName = recipientId.slice(7);
+      const count = activeStudents.filter((s) => s.circle === cName).length;
+      return toLatinDigits(`سيصل إلى ${count} طالباً في حلقة «${cName}»`);
+    }
+    const person = userNameMap.get(recipientId);
+    return person ? `سيصل إلى: ${person}` : 'سيصل إلى مستلم واحد';
+  }, [recipientId, activeStudents, activeSupervisors, userNameMap]);
+
+  const requiresBroadcastConfirm = recipientId === 'all' || recipientId === 'role:student';
+
+  const groupedLogs = useMemo<GroupedNotificationRow[]>(() => {
+    const groups: GroupedNotificationRow[] = [];
+    const batchMap = new Map<string, GroupedNotificationRow>();
+
+    for (const item of notifications) {
+      const broadcast = isBroadcastTarget(item.recipientId);
+      if (broadcast) {
+        groups.push({
+          key: item.id,
+          items: [item],
+          primary: item,
+          isBatch: false,
+          isBroadcast: true,
+          totalRecipients: countTargetRecipients(item.recipientId),
+          readCount: item.readBy.length,
+        });
+        continue;
+      }
+
+      // تجميع الإشعارات الفردية المتطابقة (نفس العنوان والنص والمرسل وفي نفس الدقيقة)
+      const minuteBucket = item.createdAt ? item.createdAt.slice(0, 16) : '';
+      const batchKey = `${item.senderName}::${item.title.trim()}::${item.body.trim()}::${minuteBucket}`;
+      const existing = batchMap.get(batchKey);
+      if (existing) {
+        existing.items.push(item);
+        existing.isBatch = true;
+        existing.totalRecipients = existing.items.length;
+        existing.readCount += item.readBy.length > 0 ? 1 : 0;
+      } else {
+        const row: GroupedNotificationRow = {
+          key: batchKey,
+          items: [item],
+          primary: item,
+          isBatch: false,
+          isBroadcast: false,
+          totalRecipients: 1,
+          readCount: item.readBy.length > 0 ? 1 : 0,
+        };
+        batchMap.set(batchKey, row);
+        groups.push(row);
+      }
+    }
+
+    return groups;
+  }, [notifications, activeStudents, activeSupervisors]);
+
+  const executeSendCustom = async () => {
     setSending(true);
     try {
       await onSendCustom({ title, body, recipientId });
       setTitle('');
       setBody('');
+      setConfirmBroadcastOpen(false);
     } finally {
       setSending(false);
     }
+  };
+
+  const handleSendFormSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || !body.trim()) return;
+    if (requiresBroadcastConfirm) {
+      setConfirmBroadcastOpen(true);
+      return;
+    }
+    await executeSendCustom();
   };
 
   // حفظ إعدادات التذكيرات التلقائية
@@ -186,16 +305,25 @@ export function SupportNotificationsTab({
     }
   };
 
+  const devicePermissionLabel = useMemo(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      return 'غير مدعوم على هذا المتصفح';
+    }
+    if (Notification.permission === 'granted') return 'مفعّلة على هذا الجهاز';
+    if (Notification.permission === 'denied') return 'محظورة على هذا الجهاز';
+    return 'بانتظار التفعيل';
+  }, [activationModalOpen]);
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 bg-white border border-neutral-200 rounded-2xl p-1.5 w-fit">
+        <div className="flex items-center gap-1 bg-white border border-neutral-200 rounded-2xl p-1 w-fit">
           <button
             type="button"
             onClick={() => setSection('custom')}
             className={`min-h-[38px] px-4 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               section === 'custom'
-                ? 'bg-[#0D1117] text-white'
+                ? 'bg-[#E65300] text-white'
                 : 'text-neutral-600 hover:text-[#0D1117]'
             }`}
           >
@@ -207,7 +335,7 @@ export function SupportNotificationsTab({
             onClick={() => setSection('auto')}
             className={`min-h-[38px] px-4 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
               section === 'auto'
-                ? 'bg-[#0D1117] text-white'
+                ? 'bg-[#E65300] text-white'
                 : 'text-neutral-600 hover:text-[#0D1117]'
             }`}
           >
@@ -219,10 +347,11 @@ export function SupportNotificationsTab({
         <button
           type="button"
           onClick={() => setActivationModalOpen(true)}
-          className="min-h-[42px] px-4 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-semibold text-[#0D1117] flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          title={devicePermissionLabel}
+          className="min-h-[40px] px-3.5 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-semibold text-[#0D1117] flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
         >
           <BellRing size={15} className="text-[#E65300]" />
-          <span>حالة تفعيل الإشعارات</span>
+          <span>فحص إشعارات هذا الجهاز</span>
         </button>
       </div>
 
@@ -234,7 +363,7 @@ export function SupportNotificationsTab({
             <div>
               <h2 className="font-display text-lg font-bold text-[#0D1117]">إرسال إشعار مخصص</h2>
               <p className="text-xs text-neutral-500 mt-0.5">
-                يصل فورًا لأيقونة الجرس وإشعارات المتصفح للجهة المستهدفة
+                يصل فورًا لصندوق الإشعارات وإشعارات الهاتف للجهة المستهدفة
               </p>
             </div>
 
@@ -255,7 +384,7 @@ export function SupportNotificationsTab({
               ))}
             </div>
 
-            <form onSubmit={handleSendCustom} className="space-y-3.5">
+            <form onSubmit={handleSendFormSubmit} className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div className="space-y-1.5">
                   <label
@@ -268,7 +397,7 @@ export function SupportNotificationsTab({
                     id="notif-recipient"
                     value={recipientId}
                     onChange={(e) => setRecipientId(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-neutral-200 bg-white text-xs font-medium text-[#0D1117] outline-none focus:border-[#0D1117] cursor-pointer"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-neutral-200 bg-white text-xs font-medium text-[#0D1117] outline-none focus:border-[#E65300] cursor-pointer"
                   >
                     <optgroup label="إرسال جماعي">
                       <option value="role:student">جميع الطلاب</option>
@@ -303,15 +432,23 @@ export function SupportNotificationsTab({
                       </optgroup>
                     )}
                   </select>
+                  <p className="text-[11px] font-semibold text-[#E65300] tabular-nums">
+                    {selectedReachText}
+                  </p>
                 </div>
 
                 <div className="space-y-1.5">
-                  <label
-                    htmlFor="notif-title"
-                    className="block text-xs font-semibold text-neutral-700"
-                  >
-                    عنوان الإشعار
-                  </label>
+                  <div className="flex items-center justify-between">
+                    <label
+                      htmlFor="notif-title"
+                      className="block text-xs font-semibold text-neutral-700"
+                    >
+                      عنوان الإشعار
+                    </label>
+                    <span className="text-[11px] text-neutral-400 tabular-nums">
+                      {toLatinDigits(`${title.length} / 100`)}
+                    </span>
+                  </div>
                   <input
                     id="notif-title"
                     type="text"
@@ -320,18 +457,23 @@ export function SupportNotificationsTab({
                     placeholder="اكتب عنوانًا واضحًا ومختصرًا"
                     maxLength={100}
                     required
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-neutral-200 bg-white text-sm outline-none focus:border-[#0D1117]"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-neutral-200 bg-white text-sm outline-none focus:border-[#E65300]"
                   />
                 </div>
               </div>
 
               <div className="space-y-1.5">
-                <label
-                  htmlFor="notif-body"
-                  className="block text-xs font-semibold text-neutral-700"
-                >
-                  نص الإشعار
-                </label>
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="notif-body"
+                    className="block text-xs font-semibold text-neutral-700"
+                  >
+                    نص الإشعار
+                  </label>
+                  <span className="text-[11px] text-neutral-400 tabular-nums">
+                    {toLatinDigits(`${body.length} / 400`)}
+                  </span>
+                </div>
                 <textarea
                   id="notif-body"
                   rows={3}
@@ -340,15 +482,40 @@ export function SupportNotificationsTab({
                   placeholder="اكتب محتوى الرسالة التي ستصل للمستلمين..."
                   maxLength={400}
                   required
-                  className="w-full p-3.5 rounded-xl border border-neutral-200 bg-white text-sm outline-none focus:border-[#0D1117] resize-none"
+                  className="w-full p-3.5 rounded-xl border border-neutral-200 bg-white text-sm outline-none focus:border-[#E65300] resize-none"
                 />
               </div>
 
-              <div className="flex justify-end">
+              {(title.trim() || body.trim()) && (
+                <div className="rounded-2xl border border-neutral-200 bg-[#F7F8FA] p-4 space-y-2">
+                  <div className="flex items-center justify-between text-[11px] text-neutral-500">
+                    <span className="font-semibold">معاينة الإشعار</span>
+                    <span>تطبيق ورد · الآن</span>
+                  </div>
+                  <div className="bg-white rounded-xl border border-neutral-200/80 p-3.5 flex items-start gap-3">
+                    <div className="w-8 h-8 rounded-xl bg-[#FFF3EC] text-[#E65300] flex items-center justify-center shrink-0">
+                      <Bell size={15} />
+                    </div>
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-xs font-bold text-[#0D1117] truncate">
+                        {title.trim() || 'عنوان الإشعار'}
+                      </p>
+                      <p className="text-xs text-neutral-600 leading-relaxed whitespace-pre-line">
+                        {body.trim() || 'سيظهر نص الإشعار هنا...'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <span className="text-xs font-semibold text-neutral-600 tabular-nums">
+                  {selectedReachText}
+                </span>
                 <button
                   type="submit"
                   disabled={sending}
-                  className="min-h-[44px] px-5 rounded-xl bg-[#E65300] hover:bg-[#CC4900] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer"
+                  className="min-h-[44px] px-5 rounded-xl bg-[#E65300] hover:bg-[#CC4900] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <Send size={15} />
                   <span>{sending ? 'جاري الإرسال...' : 'إرسال الإشعار الآن'}</span>
@@ -359,47 +526,151 @@ export function SupportNotificationsTab({
 
           <section className="bg-white rounded-3xl border border-neutral-200/90 overflow-hidden">
             <div className="p-5 sm:p-6 border-b border-neutral-200/80">
-              <h3 className="font-display text-base font-bold text-[#0D1117]">
-                سجل الإشعارات المرسلة ({notifications.length})
+              <h3 className="font-display text-base font-bold text-[#0D1117] tabular-nums">
+                {toLatinDigits(`سجل الإشعارات المرسلة (${groupedLogs.length})`)}
               </h3>
             </div>
 
-            {notifications.length === 0 ? (
+            {groupedLogs.length === 0 ? (
               <div className="p-10 text-center space-y-1.5">
                 <Bell size={24} className="mx-auto text-neutral-300" />
                 <p className="text-xs text-neutral-500">لم يتم إرسال أي إشعارات بعد.</p>
               </div>
             ) : (
               <div className="divide-y divide-neutral-200/80">
-                {notifications.map((item) => (
-                  <div
-                    key={item.id}
-                    className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-start justify-between gap-3 hover:bg-neutral-50/70 transition-colors"
-                  >
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-sm text-[#0D1117]">{item.title}</span>
-                        <span className="text-xs text-neutral-500">
-                          · إلى: {describeRecipient(item.recipientId)}
-                        </span>
-                      </div>
-                      <p className="text-xs text-neutral-600 leading-relaxed">{item.body}</p>
-                      <p className="text-[11px] text-neutral-400 tabular-nums">
-                        {item.senderName} · {formatArabicDateTime(item.createdAt)} · قرأه{' '}
-                        {item.readBy.length}
-                      </p>
-                    </div>
+                {groupedLogs.map((group) => {
+                  const isExpanded = Boolean(expandedGroups[group.key]);
+                  const item = group.primary;
+                  const isMulti = group.isBatch || group.isBroadcast;
+                  const readStatusLabel = isMulti
+                    ? toLatinDigits(
+                        `أُرسل لـ ${group.totalRecipients} طالباً · قرأه ${group.readCount}`,
+                      )
+                    : group.readCount > 0
+                      ? 'مقروء'
+                      : 'لم يُقرأ';
 
-                    <button
-                      type="button"
-                      onClick={() => onDeleteNotification(item.id)}
-                      className="min-h-[36px] px-3 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-100 text-red-700 text-xs font-semibold flex items-center gap-1.5 shrink-0 self-start transition-colors cursor-pointer"
+                  return (
+                    <div
+                      key={group.key}
+                      className="p-4 sm:px-6 space-y-2.5 hover:bg-neutral-50/70 transition-colors"
                     >
-                      <Trash2 size={13} />
-                      <span>حذف</span>
-                    </button>
-                  </div>
-                ))}
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-sm text-[#0D1117]">{item.title}</span>
+                            {!group.isBatch && (
+                              <span className="text-xs text-neutral-500">
+                                · إلى: {describeRecipient(item.recipientId)}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-neutral-600 leading-relaxed">{item.body}</p>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-neutral-400 tabular-nums">
+                            <span>{item.senderName}</span>
+                            <span>·</span>
+                            <span>{formatDateTimeLatin(item.createdAt)}</span>
+                            <span>·</span>
+                            <span
+                              className={
+                                !isMulti && group.readCount > 0
+                                  ? 'font-semibold text-emerald-700'
+                                  : 'font-semibold text-neutral-600'
+                              }
+                            >
+                              {readStatusLabel}
+                            </span>
+                            {group.isBatch && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedGroups((prev) => ({
+                                    ...prev,
+                                    [group.key]: !prev[group.key],
+                                  }))
+                                }
+                                className="inline-flex items-center gap-1 text-[#E65300] font-semibold hover:underline mr-1 cursor-pointer"
+                              >
+                                <span>{isExpanded ? 'إخفاء التفاصيل' : 'عرض المستلمين'}</span>
+                                <ChevronDown
+                                  size={13}
+                                  className={`transition-transform ${
+                                    isExpanded ? 'rotate-180' : ''
+                                  }`}
+                                />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <SupportRowMenu
+                          ariaLabel={`خيارات إشعار ${item.title}`}
+                          items={[
+                            {
+                              id: 'delete-notif',
+                              label: group.isBatch
+                                ? toLatinDigits(`حذف المجموعة (${group.items.length})`)
+                                : 'حذف الإشعار',
+                              icon: <Trash2 size={14} />,
+                              tone: 'danger',
+                              onClick: () =>
+                                onRequestDeleteNotifications(
+                                  group.items.map((n) => n.id),
+                                  group.isBatch
+                                    ? toLatinDigits(`«${item.title}» (${group.items.length} إشعار)`)
+                                    : `«${item.title}»`,
+                                ),
+                            },
+                          ]}
+                        />
+                      </div>
+
+                      {group.isBatch && isExpanded && (
+                        <div className="mt-2 rounded-2xl border border-neutral-200/80 bg-[#F7F8FA] divide-y divide-neutral-200/70">
+                          {group.items.map((sub) => {
+                            const isRead = sub.readBy.length > 0;
+                            return (
+                              <div
+                                key={sub.id}
+                                className="px-3.5 py-2 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <span className="font-medium text-[#0D1117] truncate">
+                                  {describeRecipient(sub.recipientId)}
+                                </span>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <span
+                                    className={`text-[11px] font-semibold ${
+                                      isRead ? 'text-emerald-700' : 'text-neutral-400'
+                                    }`}
+                                  >
+                                    {isRead ? 'مقروء' : 'لم يُقرأ'}
+                                  </span>
+                                  <SupportRowMenu
+                                    ariaLabel={`خيارات إشعار ${describeRecipient(sub.recipientId)}`}
+                                    buttonClassName="w-7 h-7 rounded-lg hover:bg-neutral-200/70 text-neutral-500 flex items-center justify-center cursor-pointer"
+                                    items={[
+                                      {
+                                        id: 'delete-single',
+                                        label: 'حذف الإشعار',
+                                        icon: <Trash2 size={13} />,
+                                        tone: 'danger',
+                                        onClick: () =>
+                                          onRequestDeleteNotifications(
+                                            [sub.id],
+                                            `«${sub.title}» (${describeRecipient(sub.recipientId)})`,
+                                          ),
+                                      },
+                                    ]}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -430,17 +701,28 @@ export function SupportNotificationsTab({
                   <code className="font-mono text-[#E65300]">{'{name}'}</code> لإدراج اسم الطالب.
                 </p>
               </div>
-              <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
-                <input
-                  type="checkbox"
-                  checked={dailyEnabled}
-                  onChange={(e) => setDailyEnabled(e.target.checked)}
-                  className="w-4 h-4 accent-[#E65300] cursor-pointer"
-                />
+              <button
+                type="button"
+                role="switch"
+                aria-checked={dailyEnabled}
+                onClick={() => setDailyEnabled((v) => !v)}
+                className="inline-flex items-center gap-2 shrink-0 cursor-pointer self-start"
+              >
+                <span
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                    dailyEnabled ? 'bg-[#E65300]' : 'bg-neutral-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                      dailyEnabled ? '-translate-x-6' : '-translate-x-1'
+                    }`}
+                  />
+                </span>
                 <span className="text-xs font-semibold text-[#0D1117]">
                   {dailyEnabled ? 'مفعّل' : 'متوقف'}
                 </span>
-              </label>
+              </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
@@ -454,10 +736,12 @@ export function SupportNotificationsTab({
                 <input
                   id="auto-daily-time"
                   type="time"
+                  lang="en"
+                  dir="ltr"
                   value={dailyTime}
                   onChange={(e) => setDailyTime(e.target.value)}
                   required
-                  className="w-full min-h-[42px] px-3 rounded-xl border border-neutral-200 bg-white text-sm tabular-nums outline-none focus:border-[#0D1117]"
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-neutral-200 bg-white text-sm text-left tabular-nums outline-none focus:border-[#E65300]"
                 />
               </div>
 
@@ -475,7 +759,7 @@ export function SupportNotificationsTab({
                   onChange={(e) => setDailyTitle(e.target.value)}
                   maxLength={100}
                   required
-                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-neutral-200 bg-white text-sm outline-none focus:border-[#0D1117]"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-neutral-200 bg-white text-sm outline-none focus:border-[#E65300]"
                 />
               </div>
             </div>
@@ -494,7 +778,7 @@ export function SupportNotificationsTab({
                 onChange={(e) => setDailyBody(e.target.value)}
                 maxLength={400}
                 required
-                className="w-full p-3 rounded-xl border border-neutral-200 bg-white text-sm outline-none focus:border-[#0D1117] resize-none"
+                className="w-full p-3 rounded-xl border border-neutral-200 bg-white text-sm outline-none focus:border-[#E65300] resize-none"
               />
             </div>
 
@@ -525,17 +809,28 @@ export function SupportNotificationsTab({
                   يُرسل تلقائيًا للطلاب قبل حلول وقت الإغلاق الأسبوعي بعدد الساعات المحدد
                 </p>
               </div>
-              <label className="inline-flex items-center gap-2 cursor-pointer shrink-0">
-                <input
-                  type="checkbox"
-                  checked={preEnabled}
-                  onChange={(e) => setPreEnabled(e.target.checked)}
-                  className="w-4 h-4 accent-[#E65300] cursor-pointer"
-                />
+              <button
+                type="button"
+                role="switch"
+                aria-checked={preEnabled}
+                onClick={() => setPreEnabled((v) => !v)}
+                className="inline-flex items-center gap-2 shrink-0 cursor-pointer self-start"
+              >
+                <span
+                  className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                    preEnabled ? 'bg-[#E65300]' : 'bg-neutral-300'
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                      preEnabled ? '-translate-x-6' : '-translate-x-1'
+                    }`}
+                  />
+                </span>
                 <span className="text-xs font-semibold text-[#0D1117]">
                   {preEnabled ? 'مفعّل' : 'متوقف'}
                 </span>
-              </label>
+              </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
@@ -550,11 +845,11 @@ export function SupportNotificationsTab({
                   id="auto-pre-hours"
                   value={preHours}
                   onChange={(e) => setPreHours(Number(e.target.value))}
-                  className="w-full min-h-[42px] px-3 rounded-xl border border-neutral-200 bg-white text-sm outline-none focus:border-[#0D1117] cursor-pointer"
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-neutral-200 bg-white text-sm outline-none focus:border-[#E65300] cursor-pointer tabular-nums"
                 >
                   {[1, 2, 3, 6, 12, 24].map((h) => (
                     <option key={h} value={h}>
-                      {h === 1 ? 'ساعة واحدة' : h === 2 ? 'ساعتين' : `${h} ساعات`}
+                      {toLatinDigits(h === 1 ? '1 ساعة' : h === 2 ? 'ساعتان' : `${h} ساعات`)}
                     </option>
                   ))}
                 </select>
@@ -574,7 +869,7 @@ export function SupportNotificationsTab({
                   onChange={(e) => setPreTitle(e.target.value)}
                   maxLength={100}
                   required
-                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-neutral-200 bg-white text-sm outline-none focus:border-[#0D1117]"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-neutral-200 bg-white text-sm outline-none focus:border-[#E65300]"
                 />
               </div>
             </div>
@@ -593,18 +888,18 @@ export function SupportNotificationsTab({
                 onChange={(e) => setPreBody(e.target.value)}
                 maxLength={400}
                 required
-                className="w-full p-3 rounded-xl border border-neutral-200 bg-white text-sm outline-none focus:border-[#0D1117] resize-none"
+                className="w-full p-3 rounded-xl border border-neutral-200 bg-white text-sm outline-none focus:border-[#E65300] resize-none"
               />
             </div>
 
-            <div className="pt-2 border-t border-neutral-200/80 flex items-center justify-between gap-3">
+            <div className="pt-2 border-t border-neutral-200/80 flex flex-wrap items-center justify-between gap-3">
               <p className="text-[11px] text-neutral-500">
                 تُحفظ هذه القواعد في Firestore ويقرؤها Cloudflare Worker تلقائيًا عند تشغيل الجدولة.
               </p>
               <button
                 type="submit"
                 disabled={savingAuto}
-                className="min-h-[44px] px-5 rounded-xl bg-[#0D1117] hover:bg-[#1e2530] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                className="min-h-[44px] px-5 rounded-xl bg-[#E65300] hover:bg-[#CC4900] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
               >
                 <Save size={15} />
                 <span>{savingAuto ? 'جاري الحفظ...' : 'حفظ الإعدادات التلقائية'}</span>
@@ -613,10 +908,23 @@ export function SupportNotificationsTab({
           </section>
         </form>
       )}
+
       <PushActivationModal
         isOpen={activationModalOpen}
         onClose={() => setActivationModalOpen(false)}
         recipients={activationRecipients}
+        title="فحص إشعارات هذا الجهاز والمستخدمين"
+      />
+
+      <SupportConfirmModal
+        isOpen={confirmBroadcastOpen}
+        variant="primary"
+        busy={sending}
+        title="تأكيد الإرسال الجماعي"
+        description={`هل أنت متأكد من إرسال الإشعار «${title.trim()}» الآن؟ ${selectedReachText}.`}
+        confirmLabel="تأكيد وإرسال الآن"
+        onCancel={() => setConfirmBroadcastOpen(false)}
+        onConfirm={() => void executeSendCustom()}
       />
     </div>
   );

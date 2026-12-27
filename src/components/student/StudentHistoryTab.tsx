@@ -6,14 +6,14 @@ import { Calendar, Check } from 'lucide-react';
 import { DailyWirdEntry } from '../../types';
 import { isAllowedWirdDay, StudentDateLockReason } from '../../utils/wirdDeadline';
 import {
-  formatArabicDateFull,
   formatArabicDateShort,
   formatArabicDays,
   formatPages,
   formatUnloggedDaysArabic,
-  getArabicDayShort,
+  formatWirdCategoryRange,
+  getArabicDayName,
 } from '../../utils/wirdFormat';
-import { getEntryReviewPages, getEntryTotalPages, WeekHistoryGroup } from '../../utils/wirdStats';
+import { getEntryTotalPages, WeekHistoryGroup } from '../../utils/wirdStats';
 import { WirdCategoryCell } from '../common/WirdCategoryCell';
 import { StudentWeekNavigator } from './StudentWeekNavigator';
 
@@ -66,6 +66,8 @@ export function StudentHistoryTab({
   onResetCurrentWeek,
 }: StudentHistoryTabProps) {
   const roundedTotalPages = Math.round(totalPages);
+  // إظهار أيام التسجيل فقط (الأحد إلى الأربعاء) وإخفاء الخميس والجمعة والسبت
+  const visibleDates = activeWeek.dates.filter((dateStr) => isAllowedWirdDay(dateStr));
   const calendarTooltip =
     monthUnloggedCount > 0
       ? `التقويم الشهري · ${formatUnloggedDaysArabic(monthUnloggedCount)} هذا الشهر`
@@ -136,18 +138,15 @@ export function StudentHistoryTab({
             </tr>
           </thead>
           <tbody className="divide-y divide-neutral-100 text-sm">
-            {activeWeek.dates.map((dateStr) => {
+            {visibleDates.map((dateStr) => {
               const entry = getEntryForDate(dateStr);
               const total = entry ? getEntryTotalPages(entry) : 0;
               const isUnlogged = total <= 0;
-              const isRestDay = !isAllowedWirdDay(dateStr);
               const lockReason: StudentDateLockReason = getDateLockReason
                 ? getDateLockReason(dateStr)
-                : isRestDay
-                  ? 'non-wird-day'
-                  : null;
-              const isAvailableMissed = isUnlogged && !isRestDay && lockReason === null;
-              const isClosedMissed = isUnlogged && !isRestDay && lockReason === 'deadline';
+                : null;
+              const isAvailableMissed = isUnlogged && lockReason === null;
+              const isClosedMissed = isUnlogged && lockReason === 'deadline';
               const isHighlighted = highlightedDate === dateStr;
 
               return (
@@ -157,8 +156,8 @@ export function StudentHistoryTab({
                     isHighlighted ? 'bg-orange-50/70' : 'bg-white hover:bg-[#F7F8FA]/70'
                   }`}
                 >
-                  <td className="py-3.5 px-4 lg:px-5 font-medium text-[#0D1117]">
-                    <div className="flex items-center gap-2 flex-wrap">
+                  <td className="py-3.5 px-4 lg:px-5 text-[#0D1117]">
+                    <div className="flex items-center gap-1.5 flex-wrap">
                       {!isUnlogged && (
                         <Check
                           size={15}
@@ -169,10 +168,13 @@ export function StudentHistoryTab({
                       )}
                       <span
                         className={
-                          isClosedMissed || (isRestDay && isUnlogged) ? 'text-neutral-500' : ''
+                          isClosedMissed ? 'font-bold text-neutral-500' : 'font-bold text-[#0D1117]'
                         }
                       >
-                        {formatArabicDateFull(dateStr)}
+                        {getArabicDayName(dateStr)}
+                      </span>
+                      <span className="text-xs font-normal text-neutral-500 tabular-nums">
+                        {formatArabicDateShort(dateStr)}
                       </span>
                       {dateStr === todayISO && <TodayBadge />}
                     </div>
@@ -192,10 +194,6 @@ export function StudentHistoryTab({
                   <td className="py-3.5 px-3 lg:px-4 font-bold tabular-nums">
                     {total > 0 ? (
                       <span className="text-[#0D1117]">{formatPages(total)} صفحة</span>
-                    ) : isRestDay ? (
-                      <span className="text-xs font-normal text-neutral-400">
-                        يوم راحة · التسجيل من الأحد إلى الأربعاء
-                      </span>
                     ) : isClosedMissed ? (
                       <span className="text-xs font-semibold text-neutral-400">فائت</span>
                     ) : (
@@ -232,45 +230,21 @@ export function StudentHistoryTab({
         </table>
       </div>
 
-      {/* قائمة الهاتف */}
+      {/* قائمة الهاتف (أيام التسجيل فقط مع تفاصيل كل فئة مسجّلة) */}
       <div className="md:hidden divide-y divide-neutral-100">
-        {activeWeek.dates.map((dateStr) => {
+        {visibleDates.map((dateStr) => {
           const entry = getEntryForDate(dateStr);
           const total = entry ? getEntryTotalPages(entry) : 0;
           const isLogged = Boolean(entry && total > 0);
-          const isRestDay = !isAllowedWirdDay(dateStr);
           const lockReason: StudentDateLockReason = getDateLockReason
             ? getDateLockReason(dateStr)
-            : isRestDay
-              ? 'non-wird-day'
-              : null;
-          const isAvailableMissed = !isLogged && !isRestDay && lockReason === null;
-          const isClosedMissed = !isLogged && !isRestDay && lockReason === 'deadline';
+            : null;
+          const isAvailableMissed = !isLogged && lockReason === null;
+          const isClosedMissed = !isLogged && lockReason === 'deadline';
           const isHighlighted = highlightedDate === dateStr;
-          const reviewTotal = entry ? getEntryReviewPages(entry) : 0;
-          const hifzPages = entry && entry.hifz.completed ? entry.hifz.pages : 0;
-
-          // يوم راحة (الخميس–السبت) بدون تسجيل: نص عادي هادئ وبلا زر رمادي
-          if (isRestDay && !isLogged) {
-            return (
-              <div
-                key={dateStr}
-                className={`px-4 py-3 space-y-0.5 ${
-                  isHighlighted ? 'bg-orange-50/70' : 'bg-white'
-                }`}
-              >
-                <div className="flex items-center gap-1.5 text-sm font-semibold text-neutral-500">
-                  <span>{formatArabicDateShort(dateStr)}</span>
-                  <span className="font-normal">({getArabicDayShort(dateStr)})</span>
-                  {dateStr === todayISO && <TodayBadge />}
-                </div>
-                <p className="text-xs text-neutral-400">يوم راحة · التسجيل من الأحد إلى الأربعاء</p>
-              </div>
-            );
-          }
 
           // يوم فائت / غير مسجّل: خلفية بيضاء؛ قبل الإغلاق زر «تسجيل» بإطار أصفر فقط، بعد الإغلاق «فائت» رمادي بلا زر
-          if (!isLogged) {
+          if (!isLogged || !entry) {
             return (
               <div
                 key={dateStr}
@@ -278,14 +252,16 @@ export function StudentHistoryTab({
                   isHighlighted ? 'bg-orange-50/70' : 'bg-white'
                 }`}
               >
-                <div
-                  className={`flex items-center gap-1.5 text-sm min-w-0 truncate ${
-                    isClosedMissed ? 'font-medium text-neutral-500' : 'font-bold text-[#0D1117]'
-                  }`}
-                >
-                  <span>{formatArabicDateShort(dateStr)}</span>
-                  <span className="text-neutral-500 font-normal">
-                    ({getArabicDayShort(dateStr)})
+                <div className="flex items-center gap-1.5 text-sm min-w-0 flex-wrap">
+                  <span
+                    className={
+                      isClosedMissed ? 'font-bold text-neutral-500' : 'font-bold text-[#0D1117]'
+                    }
+                  >
+                    {getArabicDayName(dateStr)}
+                  </span>
+                  <span className="text-xs font-normal text-neutral-500 tabular-nums">
+                    {formatArabicDateShort(dateStr)}
                   </span>
                   {dateStr === todayISO && <TodayBadge />}
                 </div>
@@ -305,42 +281,75 @@ export function StudentHistoryTab({
             );
           }
 
-          // يوم مسجّل: يعرض ✓ وسطراً «حفظ N · مراجعة N صفحة»
+          const completedDetails = [
+            { label: 'الحفظ', item: entry.hifz },
+            { label: 'الضبط', item: entry.dabt },
+            { label: 'الكبرى', item: entry.majorReview },
+            { label: 'الصغرى', item: entry.minorReview },
+          ].filter((row) => row.item.completed && row.item.pages > 0);
+
+          // يوم مسجّل: يعرض اسم اليوم محبّرًا ثم التاريخ، وتحته تفاصيل كل فئة (السورة/الآيات وعدد الصفحات)
           return (
             <div
               key={dateStr}
-              className={`px-4 py-3 flex items-center justify-between gap-3 ${
+              className={`px-4 py-3.5 space-y-2.5 ${
                 isHighlighted ? 'bg-orange-50/70' : 'bg-white'
               }`}
             >
-              <div className="min-w-0 space-y-0.5">
-                <div className="flex items-center gap-1.5 text-sm font-bold text-[#0D1117]">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-sm min-w-0 flex-wrap">
                   <Check
                     size={15}
                     strokeWidth={2.75}
                     className="text-emerald-700 shrink-0"
                     aria-hidden="true"
                   />
-                  <span>{formatArabicDateShort(dateStr)}</span>
-                  <span className="text-neutral-500 font-normal">
-                    ({getArabicDayShort(dateStr)})
+                  <span className="font-bold text-[#0D1117]">{getArabicDayName(dateStr)}</span>
+                  <span className="text-xs font-normal text-neutral-500 tabular-nums">
+                    {formatArabicDateShort(dateStr)}
                   </span>
                   {dateStr === todayISO && <TodayBadge />}
                 </div>
-                <div className="text-xs text-neutral-600 tabular-nums pr-5">
-                  حفظ {formatPages(hifzPages)} · مراجعة {formatPages(reviewTotal)} صفحة
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-xs font-bold text-[#0D1117] tabular-nums whitespace-nowrap">
+                    {formatPages(total)} صفحة
+                  </span>
+                  {lockReason === null && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenIfUnlocked(dateStr, lockReason)}
+                      className="min-h-[32px] px-2.5 rounded-xl border border-neutral-200 text-xs font-semibold text-[#0D1117] hover:border-[#E65300] hover:text-[#E65300] transition-colors cursor-pointer shrink-0"
+                    >
+                      تعديل
+                    </button>
+                  )}
                 </div>
               </div>
 
-              {lockReason === null && (
-                <button
-                  type="button"
-                  onClick={() => handleOpenIfUnlocked(dateStr, lockReason)}
-                  className="min-h-[36px] px-3 rounded-xl border border-neutral-200 text-xs font-semibold text-[#0D1117] hover:border-[#E65300] hover:text-[#E65300] transition-colors cursor-pointer shrink-0"
-                >
-                  تعديل
-                </button>
-              )}
+              <div className="pr-5 space-y-1.5">
+                {completedDetails.map((detail) => {
+                  const rangeText = formatWirdCategoryRange(detail.item);
+                  return (
+                    <div
+                      key={detail.label}
+                      className="flex items-baseline justify-between gap-2 text-xs leading-relaxed"
+                    >
+                      <div className="min-w-0">
+                        <span className="font-bold text-[#0D1117]">{detail.label}:</span>{' '}
+                        <span className="text-neutral-700">
+                          {rangeText ?? `${formatPages(detail.item.pages)} صفحة`}
+                        </span>
+                      </div>
+                      {rangeText && (
+                        <span className="text-[11px] font-semibold text-emerald-800 tabular-nums shrink-0 whitespace-nowrap">
+                          {formatPages(detail.item.pages)} صفحة
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           );
         })}

@@ -1,18 +1,18 @@
 /**
- * قائمة «Aa» المصغّرة في رأس المصحف للتحكم بطريقة العرض (صفحة المصحف / تكبير منساب)،
+ * قائمة «Aa» المصغّرة في رأس المصحف للتحكم بمحاذاة النص (يمين / توسيط)،
  * وحجم الخط (A- / A+)، والوضع الليلي الاختياري.
  */
 import { useEffect, useRef } from 'react';
-import { BookOpen, Maximize2, Moon, Sun } from 'lucide-react';
+import { AlignCenter, AlignRight, Moon, Sun } from 'lucide-react';
 
-// طريقة العرض: صفحة مصحف أو نص متصل
-export type MushafLayoutMode = 'mushaf' | 'flow';
+// محاذاة نص المصحف: يمين أو توسيط
+export type MushafTextAlign = 'right' | 'center';
 
 interface MushafDisplayPopoverProps {
   isOpen: boolean;
   onClose: () => void;
-  layoutMode: MushafLayoutMode;
-  onChangeLayoutMode: (mode: MushafLayoutMode) => void;
+  textAlign: MushafTextAlign;
+  onChangeTextAlign: (align: MushafTextAlign) => void;
   fontSizeStep: number;
   minStep: number;
   maxStep: number;
@@ -22,12 +22,12 @@ interface MushafDisplayPopoverProps {
   onToggleNightMode: (next: boolean) => void;
 }
 
-// قائمة إعدادات العرض (حجم الخط، الوضع الليلي، طريقة العرض)
+// قائمة إعدادات العرض (حجم الخط، الوضع الليلي، محاذاة النص)
 export function MushafDisplayPopover({
   isOpen,
   onClose,
-  layoutMode,
-  onChangeLayoutMode,
+  textAlign,
+  onChangeTextAlign,
   fontSizeStep,
   minStep,
   maxStep,
@@ -70,14 +70,14 @@ export function MushafDisplayPopover({
           : 'bg-white border-neutral-200 text-[#0D1117]'
       }`}
     >
-      {/* طريقة العرض: صفحة المصحف (15 سطرًا) مقابل تكبير (نص منساب) */}
+      {/* محاذاة النص: يمين (طبيعي) أو توسيط — دون تمديد justify */}
       <div className="space-y-1.5">
         <span
           className={`block text-[11px] font-semibold ${
             nightMode ? 'text-neutral-400' : 'text-neutral-500'
           }`}
         >
-          تخطيط العرض
+          محاذاة النص
         </span>
         <div
           className={`grid grid-cols-2 gap-1 p-1 rounded-xl ${
@@ -86,32 +86,32 @@ export function MushafDisplayPopover({
         >
           <button
             type="button"
-            onClick={() => onChangeLayoutMode('mushaf')}
+            onClick={() => onChangeTextAlign('right')}
             className={`min-h-[36px] px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-              layoutMode === 'mushaf'
+              textAlign === 'right'
                 ? 'bg-[#E65300] text-white'
                 : nightMode
                   ? 'text-neutral-300 hover:text-white'
                   : 'text-neutral-700 hover:text-[#0D1117]'
             }`}
           >
-            <BookOpen size={13} aria-hidden="true" />
-            <span>المصحف</span>
+            <AlignRight size={13} aria-hidden="true" />
+            <span>يمين</span>
           </button>
 
           <button
             type="button"
-            onClick={() => onChangeLayoutMode('flow')}
+            onClick={() => onChangeTextAlign('center')}
             className={`min-h-[36px] px-2 rounded-lg text-xs font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer ${
-              layoutMode === 'flow'
+              textAlign === 'center'
                 ? 'bg-[#E65300] text-white'
                 : nightMode
                   ? 'text-neutral-300 hover:text-white'
                   : 'text-neutral-700 hover:text-[#0D1117]'
             }`}
           >
-            <Maximize2 size={13} aria-hidden="true" />
-            <span>تكبير</span>
+            <AlignCenter size={13} aria-hidden="true" />
+            <span>توسيط</span>
           </button>
         </div>
       </div>

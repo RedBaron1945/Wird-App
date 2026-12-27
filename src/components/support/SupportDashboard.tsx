@@ -1,8 +1,8 @@
 /**
- * الواجهة الرئيسية للدعم الفني المرتبطة بمعرّف الدعم لإدارة الحسابات والحلقات والورد والنسخ الاحتياطي والنشاط.
+ * الواجهة الرئيسية للدعم الفني لإدارة الحسابات والحلقات والمهلة والسجلات والإشعارات والنشاط.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, ShieldCheck } from 'lucide-react';
+import { Check, Copy, RefreshCw } from 'lucide-react';
 import {
   CircleRecord,
   DailyWirdEntry,
@@ -15,6 +15,7 @@ import {
 import { useWird } from '../../context/WirdContext';
 import { useSupportAdmin } from '../../hooks/useSupportAdmin';
 import { useSupportSettingsAndNotifs } from '../../hooks/useSupportSettingsAndNotifs';
+import { logSupportAudit } from '../../services/supportAudit';
 import { formatPushDeliveryMessage } from '../../services/webPush';
 import { AppFooter } from '../common/AppFooter';
 import { DashboardHeader } from '../common/DashboardHeader';
@@ -31,7 +32,10 @@ import { SupportDeadlineCard } from './SupportDeadlineCard';
 import { SupportLateExceptionsCard } from './SupportLateExceptionsCard';
 import { SupportMobileNav, SupportTab } from './SupportMobileNav';
 import { SupportNotificationsTab } from './SupportNotificationsTab';
+import { SupportRowMenu } from './SupportRowMenu';
+import { SupportWirdPickerModal } from './SupportWirdPickerModal';
 import { SupportWirdTab } from './SupportWirdTab';
+import { shortenUid, toLatinDigits } from './supportUtils';
 
 interface SupportDashboardProps {
   support: SupportProfile;
@@ -40,13 +44,30 @@ interface SupportDashboardProps {
 // العملية التي تنتظر تأكيد المستخدم في نافذة التأكيد
 type ConfirmAction =
   | {
+      kind: 'toggle-disable';
+      role: 'student' | 'supervisor';
+      uid: string;
+      name: string;
+      nextDisabled: boolean;
+    }
+  | {
       kind: 'delete-account';
       role: 'student' | 'supervisor';
       uid: string;
       name: string;
     }
   | { kind: 'delete-circle'; circle: CircleRecord }
-  | { kind: 'delete-wird'; entry: DailyWirdEntry; studentName: string };
+  | { kind: 'delete-wird'; entry: DailyWirdEntry; studentName: string }
+  | { kind: 'delete-notifications'; ids: string[]; label: string };
+
+const TAB_TITLES: Record<SupportTab, string> = {
+  accounts: 'الحسابات',
+  circles: 'الحلقات',
+  wird: 'الورد والمهلة',
+  records: 'السجلات',
+  notifications: 'الإشعارات',
+  activity: 'النشاط',
+};
 
 // لوحة الدعم الفني (IT): تجمع كل التبويبات والنوافذ وتربطها بالهوكات
 export function SupportDashboard({ support }: SupportDashboardProps) {
@@ -92,21 +113,27 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
   } = useSupportSettingsAndNotifs(students, support.name);
 
   const [activeTab, setActiveTab] = useState<SupportTab>('accounts');
+  const [copiedSupportId, setCopiedSupportId] = useState(false);
 
-  // تحميل سجلات الورد أو الإشعارات فقط عند فتح التبويب الخاص بها لتوفير القراءات
-  // تحميل البيانات عند فتح التبويب لأول مرة فقط (لتقليل القراءات من Firestore)
+  // تحميل سجلات الورد أو الإشعارات عند فتح التبويب الخاص بها فقط (لتقليل القراءات من Firestore)
   useEffect(() => {
-    if (activeTab === 'wird' || activeTab === 'activity') {
+    if (activeTab === 'records' || activeTab === 'activity') {
       void loadInitialEntries();
     } else if (activeTab === 'notifications') {
       void loadInitialNotifications();
     }
   }, [activeTab, loadInitialEntries, loadInitialNotifications]);
+
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [accountModal, setAccountModal] = useState<AccountModalMode | null>(null);
   const [circleModalOpen, setCircleModalOpen] = useState(false);
   const [circleEditDraft, setCircleEditDraft] = useState<CircleEditDraft | null>(null);
+  const [wirdPickerState, setWirdPickerState] = useState<{
+    open: boolean;
+    date?: string;
+    studentId?: string;
+  }>({ open: false });
   const [wirdModalTarget, setWirdModalTarget] = useState<{
     student: StudentProfile;
     date: string;
@@ -164,19 +191,14 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
   }, [entries, wirdModalTarget]);
 
   // تعطيل الحساب أو إعادة تفعيله
-  const handleToggleDisable = async (
-    role: 'student' | 'supervisor',
-    uid: string,
-    name: string,
-    nextDisabled: boolean,
-  ) => {
+  const handleCopySupportId = async () => {
     try {
-      await toggleAccountDisabled(role, uid, nextDisabled);
-      showToast(
-        nextDisabled ? `تم تعطيل حساب «${name}» مؤقتًا.` : `تم إعادة تفعيل حساب «${name}» بنجاح.`,
-      );
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : 'تعذر تحديث حالة الحساب.');
+      await navigator.clipboard.writeText(support.id);
+      setCopiedSupportId(true);
+      showToast('تم نسخ معرّف الدعم إلى الحافظة.');
+      window.setTimeout(() => setCopiedSupportId(false), 1800);
+    } catch {
+      // تجاهل رفض الوصول للحافظة
     }
   };
 
@@ -199,23 +221,93 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
   };
 
   // ينفّذ العملية بعد ضغط «تأكيد» في نافذة التأكيد (مثل حذف حساب نهائيًا)
-  const handleConfirmDelete = async (checkboxChecked: boolean) => {
+  const handleConfirmAction = async (checkboxChecked: boolean) => {
     if (!confirmAction) return;
     setBusy(true);
     try {
-      if (confirmAction.kind === 'delete-account') {
+      if (confirmAction.kind === 'toggle-disable') {
+        await toggleAccountDisabled(
+          confirmAction.role,
+          confirmAction.uid,
+          confirmAction.nextDisabled,
+        );
+        void logSupportAudit({
+          action: confirmAction.nextDisabled ? 'disable_account' : 'enable_account',
+          actorId: support.id,
+          actorName: support.name,
+          targetId: confirmAction.uid,
+          targetName: confirmAction.name,
+          targetType: confirmAction.role,
+          details: confirmAction.nextDisabled
+            ? `تعطيل حساب ${confirmAction.name} مؤقتًا`
+            : `إعادة تفعيل حساب ${confirmAction.name}`,
+        });
+        showToast(
+          confirmAction.nextDisabled
+            ? `تم تعطيل حساب «${confirmAction.name}» مؤقتًا.`
+            : `تم إعادة تفعيل حساب «${confirmAction.name}» بنجاح.`,
+        );
+      } else if (confirmAction.kind === 'delete-account') {
         await deleteAccountPermanently(confirmAction.role, confirmAction.uid, checkboxChecked);
+        void logSupportAudit({
+          action: 'delete_account',
+          actorId: support.id,
+          actorName: support.name,
+          targetId: confirmAction.uid,
+          targetName: confirmAction.name,
+          targetType: confirmAction.role,
+          details: `حذف حساب ${confirmAction.name} نهائيًا${
+            checkboxChecked && confirmAction.role === 'student' ? ' مع جميع سجلات الورد' : ''
+          }`,
+        });
         showToast(`تم حذف حساب «${confirmAction.name}» نهائيًا من قاعدة البيانات.`);
       } else if (confirmAction.kind === 'delete-circle') {
         await deleteCircle(confirmAction.circle);
+        void logSupportAudit({
+          action: 'delete_circle',
+          actorId: support.id,
+          actorName: support.name,
+          targetId: confirmAction.circle.id,
+          targetName: confirmAction.circle.name,
+          targetType: 'circle',
+          details: `حذف حلقة ${confirmAction.circle.name} وفك ارتباط أعضائها`,
+        });
         showToast(`تم حذف حلقة «${confirmAction.circle.name}» وفك ارتباط أعضائها.`);
       } else if (confirmAction.kind === 'delete-wird') {
         await deleteWirdEntryPermanently(confirmAction.entry.id);
+        void logSupportAudit({
+          action: 'delete_wird_entry',
+          actorId: support.id,
+          actorName: support.name,
+          targetId: confirmAction.entry.id,
+          targetName: confirmAction.studentName,
+          targetType: 'wird_entry',
+          details: `حذف سجل ورد ${confirmAction.studentName} ليوم ${confirmAction.entry.date}`,
+        });
         showToast(`تم حذف سجل ورد «${confirmAction.studentName}» نهائيًا.`);
+      } else if (confirmAction.kind === 'delete-notifications') {
+        for (const id of confirmAction.ids) {
+          await deleteNotificationPermanently(id);
+        }
+        void logSupportAudit({
+          action:
+            confirmAction.ids.length > 1 ? 'delete_notification_batch' : 'delete_notification',
+          actorId: support.id,
+          actorName: support.name,
+          targetId: confirmAction.ids[0] || '',
+          targetName: confirmAction.label,
+          targetType: 'notification',
+          details: toLatinDigits(`حذف ${confirmAction.ids.length} إشعار: ${confirmAction.label}`),
+        });
+        showToast(
+          confirmAction.ids.length > 1
+            ? toLatinDigits(`تم حذف ${confirmAction.ids.length} إشعارًا من السجل.`)
+            : 'تم حذف الإشعار من السجل.',
+        );
       }
       setConfirmAction(null);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'تعذر تنفيذ الحذف. تحقق من الصلاحيات.');
+      showToast(err instanceof Error ? err.message : 'تعذر تنفيذ العملية. تحقق من الصلاحيات.');
     } finally {
       setBusy(false);
     }
@@ -241,6 +333,12 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
       onClick: () => setActiveTab('wird'),
     },
     {
+      id: 'records',
+      label: 'السجلات',
+      active: activeTab === 'records',
+      onClick: () => setActiveTab('records'),
+    },
+    {
       id: 'notifications',
       label: 'الإشعارات',
       active: activeTab === 'notifications',
@@ -248,10 +346,89 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
     },
     {
       id: 'activity',
-      label: 'النشاط والنسخ الاحتياطي',
+      label: 'النشاط',
       active: activeTab === 'activity',
       onClick: () => setActiveTab('activity'),
     },
+  ];
+
+  const isPermanentDelete = confirmAction !== null && confirmAction.kind !== 'toggle-disable';
+
+  const confirmModalCopy = useMemo(() => {
+    if (!confirmAction) {
+      return {
+        title: '',
+        description: '',
+        confirmLabel: '',
+        checkboxLabel: undefined as string | undefined,
+        note: undefined as string | undefined,
+        variant: 'danger' as 'danger' | 'warning',
+      };
+    }
+    if (confirmAction.kind === 'toggle-disable') {
+      return {
+        title: confirmAction.nextDisabled
+          ? `تعطيل حساب «${confirmAction.name}»`
+          : `إعادة تفعيل حساب «${confirmAction.name}»`,
+        description: confirmAction.nextDisabled
+          ? `سيتم منع «${confirmAction.name}» من الدخول مؤقتًا حتى إعادة تفعيل الحساب، وسيُوثَّق الإجراء في سجل العمليات.`
+          : `سيتمكن «${confirmAction.name}» من تسجيل الدخول مجددًا فورًا، وسيُوثَّق الإجراء في سجل العمليات.`,
+        confirmLabel: confirmAction.nextDisabled ? 'تأكيد التعطيل' : 'تأكيد التفعيل',
+        checkboxLabel: undefined,
+        note: undefined,
+        variant: 'warning' as const,
+      };
+    }
+    if (confirmAction.kind === 'delete-account') {
+      return {
+        title: `حذف حساب «${confirmAction.name}» نهائيًا`,
+        description: `سيتم حذف ملف «${confirmAction.name}» (${shortenUid(confirmAction.uid)}) نهائيًا من قاعدة البيانات وتوثيق العملية.`,
+        confirmLabel: 'تأكيد الحذف النهائي',
+        checkboxLabel:
+          confirmAction.role === 'student'
+            ? 'حذف جميع سجلات الورد القرآني المسجلة لهذا الطالب أيضًا'
+            : undefined,
+        note: 'ملاحظة: يحذف هذا الإجراء بيانات الحساب من Firestore فورًا. لحذف البريد وكلمة المرور من Firebase Authentication نهائيًا، يُرجى إزالته أيضًا من Firebase Console.',
+        variant: 'danger' as const,
+      };
+    }
+    if (confirmAction.kind === 'delete-circle') {
+      return {
+        title: `حذف حلقة «${confirmAction.circle.name}»`,
+        description: `سيتم حذف حلقة «${confirmAction.circle.name}» وفك ارتباط المشرف والطلاب المنتسبين إليها نهائيًا.`,
+        confirmLabel: 'تأكيد الحذف النهائي',
+        checkboxLabel: undefined,
+        note: undefined,
+        variant: 'danger' as const,
+      };
+    }
+    if (confirmAction.kind === 'delete-wird') {
+      return {
+        title: 'حذف سجل الورد نهائيًا',
+        description: toLatinDigits(
+          `هل أنت متأكد من حذف سجل ورد «${confirmAction.studentName}» بتاريخ ${confirmAction.entry.date} نهائيًا؟`,
+        ),
+        confirmLabel: 'تأكيد الحذف النهائي',
+        checkboxLabel: undefined,
+        note: undefined,
+        variant: 'danger' as const,
+      };
+    }
+    return {
+      title: 'حذف الإشعار نهائيًا',
+      description: `سيتم حذف ${confirmAction.label} نهائيًا من سجل الإشعارات وتوثيق العملية.`,
+      confirmLabel: 'تأكيد الحذف النهائي',
+      checkboxLabel: undefined,
+      note: undefined,
+      variant: 'danger' as const,
+    };
+  }, [confirmAction]);
+
+  const kpiItems = [
+    { label: 'الطلاب', value: students.length, isAlert: false },
+    { label: 'المشرفون', value: supervisors.length, isAlert: false },
+    { label: 'الحلقات', value: allCircleNames.length, isAlert: false },
+    { label: 'معطّلة', value: disabledCount, isAlert: true },
   ];
 
   return (
@@ -263,58 +440,87 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
         notificationRecipients={students}
       />
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 space-y-6">
-        <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#E65300]">
-              <ShieldCheck size={15} />
-              <span>{support.title}</span>
-            </div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0D1117]">
-              لوحة إدارة النظام والدعم الفني
-            </h1>
-            <p className="text-xs text-neutral-500">
-              معرّف الدعم المرتبط:{' '}
-              <span dir="ltr" className="font-mono text-neutral-700">
-                {support.id}
-              </span>
-            </p>
-          </div>
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8 space-y-5">
+        <section className="flex items-center justify-between gap-4">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0D1117]">
+            {TAB_TITLES[activeTab]}
+          </h1>
 
-          <button
-            type="button"
-            onClick={retrySync}
-            className="min-h-[40px] px-3.5 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-semibold text-[#0D1117] flex items-center gap-1.5 self-start sm:self-end transition-colors cursor-pointer"
-          >
-            <RefreshCw size={14} />
-            <span>تحديث البيانات</span>
-          </button>
-        </section>
-
-        <section className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          {[
-            { label: 'إجمالي الطلاب', value: students.length, tone: 'text-[#0D1117]' },
-            { label: 'إجمالي المشرفين', value: supervisors.length, tone: 'text-[#0D1117]' },
-            { label: 'الحلقات النشطة', value: allCircleNames.length, tone: 'text-[#E65300]' },
-            {
-              label: 'حسابات معطّلة',
-              value: disabledCount,
-              tone: disabledCount > 0 ? 'text-red-700' : 'text-emerald-700',
-            },
-          ].map((kpi) => (
-            <div
-              key={kpi.label}
-              className="bg-white rounded-2xl border border-neutral-200/90 p-4 sm:p-5"
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={retrySync}
+              className="min-h-[40px] px-3.5 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-semibold text-[#0D1117] flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <p className="text-xs font-medium text-neutral-500">{kpi.label}</p>
-              <p
-                className={`font-display text-2xl sm:text-3xl font-bold mt-1 tabular-nums ${kpi.tone}`}
-              >
-                {loading ? '—' : kpi.value}
-              </p>
-            </div>
-          ))}
+              <RefreshCw size={14} />
+              <span>تحديث البيانات</span>
+            </button>
+
+            <SupportRowMenu
+              ariaLabel="خيارات معرّف الدعم"
+              buttonClassName="min-w-[40px] min-h-[40px] rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-neutral-600 hover:text-[#0D1117] flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              headerContent={
+                <div className="space-y-0.5">
+                  <div className="text-[10px] font-semibold text-neutral-400">معرّف الدعم</div>
+                  <div
+                    dir="ltr"
+                    className="font-mono text-xs font-semibold text-[#0D1117] text-right"
+                  >
+                    {shortenUid(support.id)}
+                  </div>
+                </div>
+              }
+              items={[
+                {
+                  id: 'copy-support-id',
+                  label: copiedSupportId ? 'تم النسخ' : 'نسخ معرّف الدعم الكامل',
+                  icon: copiedSupportId ? (
+                    <Check size={14} className="text-emerald-700" />
+                  ) : (
+                    <Copy size={14} />
+                  ),
+                  onClick: () => void handleCopySupportId(),
+                },
+              ]}
+            />
+          </div>
         </section>
+
+        {activeTab === 'accounts' && (
+          <section
+            aria-label="ملخص الحسابات"
+            className="bg-white rounded-2xl border border-neutral-200/90 px-4 sm:px-5 py-3 flex flex-wrap items-center gap-x-5 gap-y-2"
+          >
+            {kpiItems.map((item, idx) => {
+              const isZero = !loading && item.value === 0;
+              const valueClass = loading
+                ? 'text-neutral-400'
+                : isZero
+                  ? 'text-neutral-400'
+                  : item.isAlert
+                    ? 'text-red-700'
+                    : 'text-[#0D1117]';
+              return (
+                <div key={item.label} className="inline-flex items-baseline gap-2">
+                  {idx > 0 && (
+                    <span
+                      className="text-neutral-200 select-none pl-3 hidden sm:inline"
+                      aria-hidden="true"
+                    >
+                      |
+                    </span>
+                  )}
+                  <span className="text-xs font-medium text-neutral-500">{item.label}</span>
+                  <span
+                    className={`font-display text-base sm:text-lg font-bold tabular-nums ${valueClass}`}
+                  >
+                    {loading ? '—' : toLatinDigits(item.value)}
+                  </span>
+                </div>
+              );
+            })}
+          </section>
+        )}
 
         <FirestoreRulesBanner forceVisible={rulesBlocked} onRetry={retrySync} />
 
@@ -324,18 +530,24 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
           <SupportAccountsTab
             students={students}
             supervisors={supervisors}
-            circleOptions={allCircleNames}
             onAddStudent={() => setAccountModal({ kind: 'create-student' })}
             onAddSupervisor={() => setAccountModal({ kind: 'create-supervisor' })}
             onEditStudent={(student) => setAccountModal({ kind: 'edit-student', student })}
             onEditSupervisor={(supervisor) =>
               setAccountModal({ kind: 'edit-supervisor', supervisor })
             }
-            onToggleDisable={handleToggleDisable}
+            onToggleDisable={(role, uid, name, nextDisabled) =>
+              setConfirmAction({
+                kind: 'toggle-disable',
+                role,
+                uid,
+                name,
+                nextDisabled,
+              })
+            }
             onDeleteAccount={(role, uid, name) =>
               setConfirmAction({ kind: 'delete-account', role, uid, name })
             }
-            onTransferStudent={handleTransferStudent}
           />
         )}
 
@@ -380,19 +592,29 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
               deadlineSettings={deadlineSettings}
               onNotify={showToast}
             />
-            <SupportWirdTab
-              students={students}
-              entries={entries}
-              loadingEntries={loadingEntries}
-              hasMoreEntries={hasMoreEntries}
-              onLoadMore={loadMoreEntries}
-              onFilterFetch={fetchEntriesForFilter}
-              onEditWird={(student, date) => setWirdModalTarget({ student, date })}
-              onDeleteWird={(entry, studentName) =>
-                setConfirmAction({ kind: 'delete-wird', entry, studentName })
-              }
-            />
           </div>
+        )}
+
+        {activeTab === 'records' && (
+          <SupportWirdTab
+            students={students}
+            entries={entries}
+            loadingEntries={loadingEntries}
+            hasMoreEntries={hasMoreEntries}
+            onLoadMore={loadMoreEntries}
+            onFilterFetch={fetchEntriesForFilter}
+            onOpenRecordPicker={(presetDate, presetStudentId) =>
+              setWirdPickerState({
+                open: true,
+                date: presetDate,
+                studentId: presetStudentId,
+              })
+            }
+            onEditWird={(student, date) => setWirdModalTarget({ student, date })}
+            onDeleteWird={(entry, studentName) =>
+              setConfirmAction({ kind: 'delete-wird', entry, studentName })
+            }
+          />
         )}
 
         {activeTab === 'notifications' && (
@@ -413,14 +635,9 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
                 showToast(err instanceof Error ? err.message : 'تعذر إرسال الإشعار.');
               }
             }}
-            onDeleteNotification={async (id) => {
-              try {
-                await deleteNotificationPermanently(id);
-                showToast('تم حذف الإشعار من السجل.');
-              } catch {
-                showToast('تعذر حذف الإشعار.');
-              }
-            }}
+            onRequestDeleteNotifications={(ids, label) =>
+              setConfirmAction({ kind: 'delete-notifications', ids, label })
+            }
             onSaveAutoSettings={async (nextSettings) => {
               try {
                 await saveAutoNotifications(nextSettings);
@@ -436,19 +653,27 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
                   showToast('جميع الطلاب النشطين سجلوا ورد اليوم بالفعل.');
                 } else if (res.pushSent > 0) {
                   showToast(
-                    `تم إرسال التذكير إلى ${res.count} طالب (وصل إشعار الهاتف إلى ${res.pushSent} جهاز).`,
+                    toLatinDigits(
+                      `تم إرسال التذكير إلى ${res.count} طالب (وصل إشعار الهاتف إلى ${res.pushSent} جهاز).`,
+                    ),
                   );
                 } else if (res.pushError === 'WORKER_URL_MISSING') {
                   showToast(
-                    `تم حفظ التذكير داخل المنصة لـ ${res.count} طالب، لكن إشعارات الهاتف متوقفة لعدم ضبط رابط Worker (VITE_PUSH_WORKER_URL).`,
+                    toLatinDigits(
+                      `تم حفظ التذكير داخل المنصة لـ ${res.count} طالب، لكن إشعارات الهاتف متوقفة لعدم ضبط رابط Worker (VITE_PUSH_WORKER_URL).`,
+                    ),
                   );
                 } else if (res.pushError) {
                   showToast(
-                    `تم حفظ التذكير داخل المنصة لـ ${res.count} طالب، لكن تعذر إرسال إشعار الهاتف (${res.pushError}).`,
+                    toLatinDigits(
+                      `تم حفظ التذكير داخل المنصة لـ ${res.count} طالب، لكن تعذر إرسال إشعار الهاتف (${res.pushError}).`,
+                    ),
                   );
                 } else {
                   showToast(
-                    `تم حفظ التذكير داخل المنصة لـ ${res.count} طالب، ولم يُعثر على أجهزة مفعّلة لإشعارات الهاتف.`,
+                    toLatinDigits(
+                      `تم حفظ التذكير داخل المنصة لـ ${res.count} طالب، ولم يُعثر على أجهزة مفعّلة لإشعارات الهاتف.`,
+                    ),
                   );
                 }
                 return res.count;
@@ -467,7 +692,7 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
             circles={circles}
             entries={entries}
             onFetchAllEntriesForBackup={fetchAllEntriesForBackup}
-            onExported={(label) => showToast(`تم تنزيل النسخة الاحتياطية بنجاح (${label}).`)}
+            onExported={(label) => showToast(`تم تصدير البيانات بنجاح (${label}).`)}
           />
         )}
       </main>
@@ -517,6 +742,18 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
         }}
       />
 
+      <SupportWirdPickerModal
+        isOpen={wirdPickerState.open}
+        students={students}
+        initialDate={wirdPickerState.date}
+        initialStudentId={wirdPickerState.studentId}
+        onClose={() => setWirdPickerState({ open: false })}
+        onProceed={(student, date) => {
+          setWirdPickerState({ open: false });
+          setWirdModalTarget({ student, date });
+        }}
+      />
+
       <WirdRecordModal
         isOpen={Boolean(wirdModalTarget)}
         onClose={() => setWirdModalTarget(null)}
@@ -528,7 +765,11 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
           if (!wirdModalTarget) return;
           try {
             await saveStudentWirdEntry(wirdModalTarget.student.id, date, payload);
-            showToast(`تم تحديث سجل ورد الطالب «${wirdModalTarget.student.name}» ليوم ${date}.`);
+            showToast(
+              toLatinDigits(
+                `تم تحديث سجل ورد الطالب «${wirdModalTarget.student.name}» ليوم ${date}.`,
+              ),
+            );
           } catch {
             showToast('تعذر حفظ سجل الورد. تحقق من قواعد Firestore.');
           }
@@ -538,35 +779,15 @@ export function SupportDashboard({ support }: SupportDashboardProps) {
       <SupportConfirmModal
         isOpen={Boolean(confirmAction)}
         busy={busy}
+        variant={confirmModalCopy.variant}
+        requireTypedText={isPermanentDelete ? 'حذف' : undefined}
         onCancel={() => setConfirmAction(null)}
-        onConfirm={handleConfirmDelete}
-        title={
-          confirmAction?.kind === 'delete-account'
-            ? `حذف حساب «${confirmAction.name}» نهائيًا`
-            : confirmAction?.kind === 'delete-circle'
-              ? `حذف حلقة «${confirmAction.circle.name}»`
-              : 'حذف سجل الورد نهائيًا'
-        }
-        description={
-          confirmAction?.kind === 'delete-account'
-            ? `سيتم حذف ملف «${confirmAction.name}» (UID: ${confirmAction.uid}) نهائيًا من قاعدة البيانات.`
-            : confirmAction?.kind === 'delete-circle'
-              ? `سيتم حذف حلقة «${confirmAction.circle.name}» وفك ارتباط المشرف والطلاب المنتسبين إليها.`
-              : confirmAction?.kind === 'delete-wird'
-                ? `هل أنت متأكد من حذف سجل ورد «${confirmAction.studentName}» بتاريخ ${confirmAction.entry.date} نهائيًا؟`
-                : ''
-        }
-        checkboxLabel={
-          confirmAction?.kind === 'delete-account' && confirmAction.role === 'student'
-            ? 'حذف جميع سجلات الورد القرآني المسجلة لهذا الطالب أيضًا'
-            : undefined
-        }
-        note={
-          confirmAction?.kind === 'delete-account'
-            ? 'ملاحظة: يحذف هذا الإجراء بيانات الحساب من Firestore فورًا. لحذف البريد وكلمة المرور من Firebase Authentication نهائيًا، يُرجى إزالته أيضًا من تبويب Authentication في Firebase Console.'
-            : undefined
-        }
-        confirmLabel="تأكيد الحذف النهائي"
+        onConfirm={handleConfirmAction}
+        title={confirmModalCopy.title}
+        description={confirmModalCopy.description}
+        checkboxLabel={confirmModalCopy.checkboxLabel}
+        note={confirmModalCopy.note}
+        confirmLabel={confirmModalCopy.confirmLabel}
       />
 
       <SupportMobileNav activeTab={activeTab} onSelectTab={setActiveTab} />

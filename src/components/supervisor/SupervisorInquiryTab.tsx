@@ -2,13 +2,6 @@
  * تبويب تفاصيل الطالب: تمرير واحد بدون صناديق تمرير داخلية؛
  * على الهاتف: شاشة قائمة طلاب (تعرض «الأسبوع: N من M») ثم شاشة تفاصيل الطالب.
  */
-/**
- * تبويب تفاصيل الطالب: تمرير واحد بدون صناديق تمرير داخلية؛
- * على الهاتف: شاشة قائمة طلاب (تعرض «الأسبوع: N من M») ثم شاشة تفاصيل الطالب.
- */
-/**
- * تبويب الاستعلام عن طالب؛ يجمع شريط البحث الجانبي وبطاقة جدول الإنجاز.
- */
 import { ChevronLeft, Search } from 'lucide-react';
 import { DailyWirdEntry, StudentProfile, WeeklyDeadlineSettings } from '../../types';
 import { WeekClosingSummary } from '../../utils/wirdDeadline';

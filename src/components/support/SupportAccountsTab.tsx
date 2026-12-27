@@ -1,16 +1,16 @@
 /**
  * تبويب إدارة الحسابات (الطلاب والمشرفون) في لوحة الدعم الفني.
- * يتيح الإضافة بالـ UID، التعديل، التعطيل/التفعيل، نقل الطالب بين الحلقات، والحذف النهائي.
+ * يتيح الإضافة والتعديل، بينما تُنقل عمليات التعطيل والحذف إلى قائمة ⋮ مع تأكيد وتوثيق.
  */
 import { useMemo, useState } from 'react';
 import { Check, Copy, Edit3, Power, Search, Trash2, UserPlus } from 'lucide-react';
 import { StudentProfile, SupervisorProfile } from '../../types';
-import { formatArabicDateTime } from '../../utils/wirdFormat';
+import { SupportRowMenu } from './SupportRowMenu';
+import { shortenUid, toLatinDigits } from './supportUtils';
 
 interface SupportAccountsTabProps {
   students: StudentProfile[];
   supervisors: SupervisorProfile[];
-  circleOptions: string[];
   onAddStudent: () => void;
   onAddSupervisor: () => void;
   onEditStudent: (student: StudentProfile) => void;
@@ -22,7 +22,6 @@ interface SupportAccountsTabProps {
     nextDisabled: boolean,
   ) => void;
   onDeleteAccount: (role: 'student' | 'supervisor', uid: string, name: string) => void;
-  onTransferStudent: (studentId: string, studentName: string, newCircle: string) => void;
 }
 
 // فلتر الحسابات حسب الدور
@@ -36,7 +35,6 @@ interface UnifiedAccountRow {
   email: string;
   circle: string;
   disabled: boolean;
-  lastLoginAt?: string;
   subtitle?: string;
   student?: StudentProfile;
   supervisor?: SupervisorProfile;
@@ -46,14 +44,12 @@ interface UnifiedAccountRow {
 export function SupportAccountsTab({
   students,
   supervisors,
-  circleOptions,
   onAddStudent,
   onAddSupervisor,
   onEditStudent,
   onEditSupervisor,
   onToggleDisable,
   onDeleteAccount,
-  onTransferStudent,
 }: SupportAccountsTabProps) {
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('all');
   const [search, setSearch] = useState('');
@@ -67,7 +63,6 @@ export function SupportAccountsTab({
       email: sup.email,
       circle: sup.circle || '',
       disabled: Boolean(sup.disabled),
-      lastLoginAt: sup.lastLoginAt,
       subtitle: sup.title,
       supervisor: sup,
     }));
@@ -79,7 +74,6 @@ export function SupportAccountsTab({
       email: stu.email,
       circle: stu.circle || '',
       disabled: Boolean(stu.disabled),
-      lastLoginAt: stu.lastLoginAt,
       student: stu,
     }));
 
@@ -115,7 +109,7 @@ export function SupportAccountsTab({
         <div>
           <h2 className="font-display text-lg font-bold text-[#0D1117]">إدارة الحسابات</h2>
           <p className="text-xs text-neutral-500 mt-0.5 tabular-nums">
-            {students.length} طالب · {supervisors.length} مشرف · مرتبطون مباشرةً بـ UID
+            {toLatinDigits(`${students.length} طالب · ${supervisors.length} مشرف`)}
           </p>
         </div>
 
@@ -123,7 +117,7 @@ export function SupportAccountsTab({
           <button
             type="button"
             onClick={onAddStudent}
-            className="min-h-[42px] px-4 rounded-xl bg-[#E65300] hover:bg-[#CC4900] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="min-h-[42px] px-4 rounded-xl bg-[#E65300] hover:bg-[#CC4900] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
           >
             <UserPlus size={15} />
             <span>إضافة طالب</span>
@@ -131,7 +125,7 @@ export function SupportAccountsTab({
           <button
             type="button"
             onClick={onAddSupervisor}
-            className="min-h-[42px] px-4 rounded-xl bg-[#0D1117] hover:bg-[#1e2530] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+            className="min-h-[42px] px-4 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-[#0D1117] text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
           >
             <UserPlus size={15} />
             <span>إضافة مشرف</span>
@@ -140,21 +134,30 @@ export function SupportAccountsTab({
       </div>
 
       <div className="px-5 sm:px-6 py-3.5 border-b border-neutral-200/80 bg-neutral-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 bg-white border border-neutral-200 rounded-xl p-1 w-fit">
+        <div className="flex items-center gap-1 bg-white border border-neutral-200 rounded-xl p-1 w-fit">
           {(
             [
-              { id: 'all', label: `الكل (${students.length + supervisors.length})` },
-              { id: 'student', label: `الطلاب (${students.length})` },
-              { id: 'supervisor', label: `المشرفون (${supervisors.length})` },
+              {
+                id: 'all',
+                label: toLatinDigits(`الكل (${students.length + supervisors.length})`),
+              },
+              {
+                id: 'student',
+                label: toLatinDigits(`الطلاب (${students.length})`),
+              },
+              {
+                id: 'supervisor',
+                label: toLatinDigits(`المشرفون (${supervisors.length})`),
+              },
             ] as const
           ).map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => setRoleFilter(item.id)}
-              className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold tabular-nums whitespace-nowrap transition-colors cursor-pointer ${
                 roleFilter === item.id
-                  ? 'bg-[#0D1117] text-white'
+                  ? 'bg-[#E65300] text-white'
                   : 'text-neutral-600 hover:text-[#0D1117]'
               }`}
             >
@@ -173,7 +176,7 @@ export function SupportAccountsTab({
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="بحث بالاسم أو البريد أو UID أو الحلقة..."
-            className="w-full min-h-[40px] pr-9 pl-3 rounded-xl border border-neutral-200 bg-white focus:border-[#0D1117] outline-none text-xs"
+            className="w-full min-h-[40px] pr-9 pl-3 rounded-xl border border-neutral-200 bg-white focus:border-[#E65300] outline-none text-xs"
           />
         </div>
       </div>
@@ -187,7 +190,7 @@ export function SupportAccountsTab({
           {rows.map((row) => (
             <div
               key={`${row.role}-${row.id}`}
-              className={`p-4 sm:px-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4 transition-colors ${
+              className={`p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
                 row.disabled ? 'bg-red-50/35' : 'hover:bg-neutral-50/70'
               }`}
             >
@@ -196,61 +199,40 @@ export function SupportAccountsTab({
                   <span className="font-display text-sm sm:text-base font-bold text-[#0D1117]">
                     {row.name}
                   </span>
-                  <span className="text-xs font-semibold text-neutral-500">
-                    · {row.role === 'supervisor' ? row.subtitle || 'مشرف' : 'طالب'}
-                  </span>
-                  <span
-                    className={`text-xs font-semibold ${
-                      row.disabled ? 'text-red-700' : 'text-emerald-700'
-                    }`}
-                  >
-                    · {row.disabled ? 'معطّل مؤقتًا' : 'نشط'}
-                  </span>
+                  {row.role === 'supervisor' && (
+                    <span className="text-xs font-semibold text-[#E65300]">
+                      · {row.subtitle || 'مشرف'}
+                    </span>
+                  )}
+                  {row.disabled && (
+                    <span className="text-xs font-semibold text-red-700">· معطّل مؤقتًا</span>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-neutral-500">
-                  {row.email && <span dir="ltr">{row.email}</span>}
+                  <span className="text-neutral-600 font-medium">{row.circle || 'بدون حلقة'}</span>
+                  {row.email && (
+                    <span dir="ltr" className="text-neutral-500">
+                      {row.email}
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleCopyUid(row.id)}
-                    title="نسخ معرّف UID"
-                    className="inline-flex items-center gap-1 font-mono text-[11px] text-neutral-600 hover:text-[#0D1117] cursor-pointer"
+                    title={`نسخ UID الكامل: ${row.id}`}
+                    className="inline-flex items-center gap-1 font-mono text-[11px] text-neutral-500 hover:text-[#0D1117] transition-colors cursor-pointer"
                   >
-                    <span dir="ltr">{row.id}</span>
+                    <span dir="ltr">{shortenUid(row.id)}</span>
                     {copiedUid === row.id ? (
                       <Check size={12} className="text-emerald-700" />
                     ) : (
                       <Copy size={12} />
                     )}
                   </button>
-                  <span>· آخر دخول: {formatArabicDateTime(row.lastLoginAt)}</span>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {row.role === 'student' ? (
-                  <select
-                    aria-label={`نقل ${row.name} إلى حلقة`}
-                    value={row.circle}
-                    onChange={(e) => onTransferStudent(row.id, row.name, e.target.value)}
-                    className="min-h-[38px] px-3 rounded-xl border border-neutral-200 bg-white text-xs font-medium text-[#0D1117] outline-none focus:border-[#0D1117] cursor-pointer"
-                  >
-                    <option value="">بدون حلقة</option>
-                    {circleOptions.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                    {row.circle && !circleOptions.includes(row.circle) && (
-                      <option value={row.circle}>{row.circle}</option>
-                    )}
-                  </select>
-                ) : (
-                  <span className="text-xs text-neutral-600 px-2">
-                    {row.circle ? `حلقة: ${row.circle}` : 'بدون حلقة محددة'}
-                  </span>
-                )}
-
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() =>
@@ -258,33 +240,31 @@ export function SupportAccountsTab({
                       ? onEditStudent(row.student)
                       : row.supervisor && onEditSupervisor(row.supervisor)
                   }
-                  className="min-h-[38px] px-3 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-semibold text-[#0D1117] flex items-center gap-1.5 transition-colors cursor-pointer"
+                  className="min-h-[36px] px-3 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-semibold text-[#0D1117] flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
                 >
                   <Edit3 size={14} />
                   <span>تعديل</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => onToggleDisable(row.role, row.id, row.name, !row.disabled)}
-                  className={`min-h-[38px] px-3 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    row.disabled
-                      ? 'border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800'
-                      : 'border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900'
-                  }`}
-                >
-                  <Power size={14} />
-                  <span>{row.disabled ? 'تفعيل' : 'تعطيل'}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onDeleteAccount(row.role, row.id, row.name)}
-                  className="min-h-[38px] px-3 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-100 text-red-700 text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Trash2 size={14} />
-                  <span>حذف</span>
-                </button>
+                <SupportRowMenu
+                  ariaLabel={`خيارات حساب ${row.name}`}
+                  items={[
+                    {
+                      id: 'toggle-disable',
+                      label: row.disabled ? 'إعادة تفعيل الحساب' : 'تعطيل الحساب',
+                      icon: <Power size={14} />,
+                      tone: row.disabled ? 'default' : 'warning',
+                      onClick: () => onToggleDisable(row.role, row.id, row.name, !row.disabled),
+                    },
+                    {
+                      id: 'delete',
+                      label: 'حذف الحساب نهائيًا',
+                      icon: <Trash2 size={14} />,
+                      tone: 'danger',
+                      onClick: () => onDeleteAccount(row.role, row.id, row.name),
+                    },
+                  ]}
+                />
               </div>
             </div>
           ))}

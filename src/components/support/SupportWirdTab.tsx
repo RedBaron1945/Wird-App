@@ -1,12 +1,17 @@
 /**
- * تبويب مراجعة وتعديل وحذف سجلات الورد القرآني لأي طالب في لوحة الدعم الفني.
+ * تبويب «السجلات» المستقل لمراجعة وتعديل وحذف سجلات الورد القرآني.
+ * يتضمن منتقي تاريخ مخصص، تجميع الصفوف حسب اليوم، ترقيم صفحات، وقائمة ⋮ للحذف.
  */
-import { useMemo, useState } from 'react';
-import { BookOpenCheck, Edit3, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { BookOpenCheck, ChevronLeft, ChevronRight, Edit3, Plus, Trash2 } from 'lucide-react';
 import { DailyWirdEntry, StudentProfile } from '../../types';
-import { formatArabicDateFull, formatPages, getTodayISO } from '../../utils/wirdFormat';
 import { getEntryTotalPages } from '../../utils/wirdStats';
 import { WirdCategoryCell } from '../common/WirdCategoryCell';
+import { SupportDatePicker } from './SupportDatePicker';
+import { SupportRowMenu } from './SupportRowMenu';
+import { formatDateFullLatin, formatPagesUnit, toLatinDigits } from './supportUtils';
+
+const PAGE_SIZE = 15;
 
 interface SupportWirdTabProps {
   students: StudentProfile[];
@@ -15,6 +20,7 @@ interface SupportWirdTabProps {
   hasMoreEntries?: boolean;
   onLoadMore?: () => void;
   onFilterFetch?: (filter: { studentId?: string; date?: string }) => void;
+  onOpenRecordPicker: (presetDate?: string, presetStudentId?: string) => void;
   onEditWird: (student: StudentProfile, date: string) => void;
   onDeleteWird: (entry: DailyWirdEntry, studentName: string) => void;
 }
@@ -27,12 +33,13 @@ export function SupportWirdTab({
   hasMoreEntries = false,
   onLoadMore,
   onFilterFetch,
+  onOpenRecordPicker,
   onEditWird,
   onDeleteWird,
 }: SupportWirdTabProps) {
   const [selectedStudentId, setSelectedStudentId] = useState<string>('all');
   const [dateFilter, setDateFilter] = useState<string>('');
-  const [quickStudentId, setQuickStudentId] = useState<string>('');
+  const [page, setPage] = useState<number>(1);
 
   const studentMap = useMemo(() => new Map(students.map((s) => [s.id, s])), [students]);
 
@@ -46,52 +53,62 @@ export function SupportWirdTab({
     });
   }, [entries, selectedStudentId, dateFilter]);
 
-  const targetStudentForNew =
-    studentMap.get(quickStudentId) ||
-    (selectedStudentId !== 'all' ? studentMap.get(selectedStudentId) : undefined) ||
-    students[0];
+  const totalPages = Math.max(1, Math.ceil(filteredEntries.length / PAGE_SIZE));
+
+  useEffect(() => {
+    setPage(1);
+  }, [selectedStudentId, dateFilter]);
+
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
+
+  const pageEntries = useMemo(() => {
+    const start = (page - 1) * PAGE_SIZE;
+    return filteredEntries.slice(start, start + PAGE_SIZE);
+  }, [filteredEntries, page]);
+
+  const groupedByDay = useMemo(() => {
+    const groups: Array<{ date: string; items: DailyWirdEntry[] }> = [];
+    for (const entry of pageEntries) {
+      const last = groups[groups.length - 1];
+      if (last && last.date === entry.date) {
+        last.items.push(entry);
+      } else {
+        groups.push({ date: entry.date, items: [entry] });
+      }
+    }
+    return groups;
+  }, [pageEntries]);
+
+  const rangeStart = filteredEntries.length === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const rangeEnd = Math.min(page * PAGE_SIZE, filteredEntries.length);
 
   return (
     <section className="bg-white rounded-3xl border border-neutral-200/90 overflow-hidden">
-      <div className="p-5 sm:p-6 border-b border-neutral-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="p-5 sm:p-6 border-b border-neutral-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="font-display text-lg font-bold text-[#0D1117]">سجلات الورد القرآني</h2>
           <p className="text-xs text-neutral-500 mt-0.5 tabular-nums">
-            إجمالي السجلات المعروضة: {filteredEntries.length} سجل · يمكنك التعديل من المصحف مباشرة
-            أو الحذف النهائي
+            {toLatinDigits(`إجمالي السجلات المعروضة: ${filteredEntries.length} سجل`)}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {students.length > 0 && (
-            <>
-              <select
-                aria-label="اختيار الطالب لتسجيل ورد جديد"
-                value={quickStudentId || targetStudentForNew?.id || ''}
-                onChange={(e) => setQuickStudentId(e.target.value)}
-                className="min-h-[40px] px-3 rounded-xl border border-neutral-200 bg-white text-xs font-medium text-[#0D1117] outline-none focus:border-[#0D1117] cursor-pointer"
-              >
-                {students.map((stu) => (
-                  <option key={stu.id} value={stu.id}>
-                    {stu.name}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => {
-                  if (targetStudentForNew) {
-                    onEditWird(targetStudentForNew, dateFilter || getTodayISO());
-                  }
-                }}
-                className="min-h-[40px] px-4 rounded-xl bg-[#E65300] hover:bg-[#CC4900] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Plus size={15} />
-                <span>تسجيل / تعديل ورد</span>
-              </button>
-            </>
-          )}
-        </div>
+        {students.length > 0 && (
+          <button
+            type="button"
+            onClick={() =>
+              onOpenRecordPicker(
+                dateFilter || undefined,
+                selectedStudentId !== 'all' ? selectedStudentId : undefined,
+              )
+            }
+            className="min-h-[42px] px-4 rounded-xl bg-[#E65300] hover:bg-[#CC4900] text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0 w-fit transition-colors cursor-pointer"
+          >
+            <Plus size={15} />
+            <span>تسجيل / تعديل ورد</span>
+          </button>
+        )}
       </div>
 
       <div className="px-5 sm:px-6 py-3.5 border-b border-neutral-200/80 bg-neutral-50/70 flex flex-wrap items-center gap-3">
@@ -105,133 +122,180 @@ export function SupportWirdTab({
               onFilterFetch({ studentId: val, date: dateFilter || undefined });
             }
           }}
-          className="min-h-[40px] px-3 rounded-xl border border-neutral-200 bg-white text-xs font-medium text-[#0D1117] outline-none focus:border-[#0D1117] cursor-pointer"
+          className="min-h-[40px] px-3 rounded-xl border border-neutral-200 bg-white text-xs font-medium text-[#0D1117] outline-none focus:border-[#E65300] cursor-pointer"
         >
-          <option value="all">جميع الطلاب ({students.length})</option>
+          <option value="all">{toLatinDigits(`جميع الطلاب (${students.length})`)}</option>
           {students.map((stu) => (
             <option key={stu.id} value={stu.id}>
-              {stu.name} {stu.circle ? `— ${stu.circle}` : ''}
+              {stu.name}
             </option>
           ))}
         </select>
 
-        <div className="flex items-center gap-2">
-          <input
-            type="date"
-            aria-label="تصفية حسب التاريخ"
-            value={dateFilter}
-            onChange={(e) => {
-              const val = e.target.value;
-              setDateFilter(val);
-              if (val && onFilterFetch) {
-                onFilterFetch({
-                  studentId: selectedStudentId !== 'all' ? selectedStudentId : undefined,
-                  date: val,
-                });
-              }
-            }}
-            className="min-h-[40px] px-3 rounded-xl border border-neutral-200 bg-white text-xs text-[#0D1117] outline-none focus:border-[#0D1117]"
-          />
-          {dateFilter && (
-            <button
-              type="button"
-              onClick={() => setDateFilter('')}
-              className="min-h-[40px] px-3 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-medium text-neutral-600 cursor-pointer"
-            >
-              مسح التاريخ
-            </button>
-          )}
-        </div>
+        <SupportDatePicker
+          value={dateFilter}
+          onChange={(val) => {
+            setDateFilter(val);
+            if (val && onFilterFetch) {
+              onFilterFetch({
+                studentId: selectedStudentId !== 'all' ? selectedStudentId : undefined,
+                date: val,
+              });
+            }
+          }}
+          placeholder="تصفية حسب التاريخ"
+          ariaLabel="تصفية حسب التاريخ"
+          className="min-w-[200px]"
+        />
       </div>
 
       {filteredEntries.length === 0 ? (
         <div className="p-10 text-center space-y-2">
           <BookOpenCheck size={28} className="mx-auto text-neutral-300" />
-          <p className="text-sm text-neutral-500">لا توجد سجلات ورد مطابقة للتصفية الحالية.</p>
+          <p className="text-sm text-neutral-500">
+            {loadingEntries ? 'جاري تحميل السجلات...' : 'لا توجد سجلات ورد مطابقة للتصفية الحالية.'}
+          </p>
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-right border-collapse min-w-[780px]">
-            <thead>
-              <tr className="border-b border-neutral-200/80 text-[11px] font-semibold text-neutral-500 bg-neutral-50/40">
-                <th className="py-3 px-4">الطالب والتاريخ</th>
-                <th className="py-3 px-3">الحفظ</th>
-                <th className="py-3 px-3">الضبط</th>
-                <th className="py-3 px-3">الكبرى</th>
-                <th className="py-3 px-3">الصغرى</th>
-                <th className="py-3 px-3">المجموع</th>
-                <th className="py-3 px-4 text-left">إجراءات</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-neutral-200/70 text-xs">
-              {filteredEntries.map((entry) => {
-                const student = studentMap.get(entry.studentId);
-                const studentName = student?.name || entry.studentId;
-                const total = getEntryTotalPages(entry);
-                return (
-                  <tr key={entry.id} className="hover:bg-neutral-50/70 transition-colors align-top">
-                    <td className="py-3.5 px-4">
-                      <div className="font-semibold text-[#0D1117] text-sm">{studentName}</div>
-                      <div className="text-[11px] text-neutral-500 mt-0.5">
-                        {formatArabicDateFull(entry.date)}
-                        {student?.circle ? ` · ${student.circle}` : ''}
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-3">
-                      <WirdCategoryCell item={entry.hifz} />
-                    </td>
-                    <td className="py-3.5 px-3">
-                      <WirdCategoryCell item={entry.dabt} />
-                    </td>
-                    <td className="py-3.5 px-3">
-                      <WirdCategoryCell item={entry.majorReview} />
-                    </td>
-                    <td className="py-3.5 px-3">
-                      <WirdCategoryCell item={entry.minorReview} />
-                    </td>
-                    <td className="py-3.5 px-3 font-bold text-[#0D1117] tabular-nums whitespace-nowrap">
-                      {formatPages(total)} ص
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <div className="flex items-center justify-end gap-1.5">
-                        {student && (
-                          <button
-                            type="button"
-                            onClick={() => onEditWird(student, entry.date)}
-                            className="min-h-[36px] px-2.5 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-semibold text-[#0D1117] flex items-center gap-1 transition-colors cursor-pointer"
-                          >
-                            <Edit3 size={13} />
-                            <span>تعديل</span>
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onDeleteWird(entry, studentName)}
-                          className="min-h-[36px] px-2.5 rounded-xl border border-red-200 bg-red-50/70 hover:bg-red-100 text-red-700 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+        <div className="divide-y divide-neutral-200/80">
+          {groupedByDay.map((group) => (
+            <div key={group.date}>
+              <div className="px-5 sm:px-6 py-2.5 bg-[#F7F8FA] border-b border-neutral-200/70 flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold text-[#0D1117] tabular-nums">
+                  {formatDateFullLatin(group.date)}
+                </h3>
+                <span className="text-[11px] font-semibold text-neutral-500 tabular-nums">
+                  {toLatinDigits(`${group.items.length} سجل`)}
+                </span>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-right border-collapse min-w-[740px]">
+                  <thead>
+                    <tr className="border-b border-neutral-100 text-[11px] font-semibold text-neutral-400">
+                      <th className="py-2.5 px-5 w-48">الطالب</th>
+                      <th className="py-2.5 px-3">الحفظ</th>
+                      <th className="py-2.5 px-3">الضبط</th>
+                      <th className="py-2.5 px-3">الكبرى</th>
+                      <th className="py-2.5 px-3">الصغرى</th>
+                      <th className="py-2.5 px-3">المجموع</th>
+                      <th className="py-2.5 px-5 text-left w-32">إجراءات</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-neutral-100 text-xs">
+                    {group.items.map((entry) => {
+                      const student = studentMap.get(entry.studentId);
+                      const studentName = student?.name || entry.studentId;
+                      const total = getEntryTotalPages(entry);
+                      return (
+                        <tr
+                          key={entry.id}
+                          className="hover:bg-neutral-50/70 transition-colors align-top"
                         >
-                          <Trash2 size={13} />
-                          <span>حذف</span>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                          <td className="py-3.5 px-5">
+                            <div className="font-semibold text-[#0D1117] text-sm">
+                              {studentName}
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-3">
+                            <WirdCategoryCell item={entry.hifz} />
+                          </td>
+                          <td className="py-3.5 px-3">
+                            <WirdCategoryCell item={entry.dabt} />
+                          </td>
+                          <td className="py-3.5 px-3">
+                            <WirdCategoryCell item={entry.majorReview} />
+                          </td>
+                          <td className="py-3.5 px-3">
+                            <WirdCategoryCell item={entry.minorReview} />
+                          </td>
+                          <td className="py-3.5 px-3 font-bold text-[#0D1117] tabular-nums whitespace-nowrap">
+                            {formatPagesUnit(total)}
+                          </td>
+                          <td className="py-3.5 px-5">
+                            <div className="flex items-center justify-end gap-1.5">
+                              {student && (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditWird(student, entry.date)}
+                                  className="min-h-[34px] px-2.5 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-semibold text-[#0D1117] flex items-center gap-1 whitespace-nowrap transition-colors cursor-pointer"
+                                >
+                                  <Edit3 size={13} />
+                                  <span>تعديل</span>
+                                </button>
+                              )}
+
+                              <SupportRowMenu
+                                ariaLabel={`خيارات سجل ${studentName}`}
+                                items={[
+                                  {
+                                    id: 'delete-wird',
+                                    label: 'حذف السجل نهائيًا',
+                                    icon: <Trash2 size={14} />,
+                                    tone: 'danger',
+                                    onClick: () => onDeleteWird(entry, studentName),
+                                  },
+                                ]}
+                              />
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
-      {hasMoreEntries && onLoadMore && (
-        <div className="p-4 border-t border-neutral-200/80 bg-neutral-50/70 flex justify-center">
-          <button
-            type="button"
-            disabled={loadingEntries}
-            onClick={onLoadMore}
-            className="min-h-[40px] px-5 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 disabled:opacity-60 text-xs font-semibold text-[#0D1117] transition-colors cursor-pointer"
-          >
-            {loadingEntries ? 'جاري تحميل المزيد...' : 'تحميل 30 سجلًا أقدم'}
-          </button>
+      {(filteredEntries.length > PAGE_SIZE || hasMoreEntries) && (
+        <div className="px-5 sm:px-6 py-3.5 border-t border-neutral-200/80 bg-neutral-50/70 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-xs text-neutral-500 tabular-nums">
+            {toLatinDigits(`عرض ${rangeStart}–${rangeEnd} من ${filteredEntries.length} سجل`)}
+          </span>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {totalPages > 1 && (
+              <>
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="min-h-[36px] px-2.5 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 disabled:opacity-40 text-xs font-semibold text-[#0D1117] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <ChevronRight size={14} />
+                  <span>السابق</span>
+                </button>
+
+                <span className="px-2.5 text-xs font-semibold text-neutral-600 tabular-nums">
+                  {toLatinDigits(`${page} / ${totalPages}`)}
+                </span>
+
+                <button
+                  type="button"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="min-h-[36px] px-2.5 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 disabled:opacity-40 text-xs font-semibold text-[#0D1117] inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <span>التالي</span>
+                  <ChevronLeft size={14} />
+                </button>
+              </>
+            )}
+
+            {hasMoreEntries && onLoadMore && page === totalPages && (
+              <button
+                type="button"
+                disabled={loadingEntries}
+                onClick={onLoadMore}
+                className="min-h-[36px] px-3.5 rounded-xl border border-neutral-200 bg-white hover:bg-neutral-50 disabled:opacity-60 text-xs font-semibold text-[#E65300] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {loadingEntries ? 'جاري التحميل...' : 'تحميل 30 سجلًا أقدم'}
+              </button>
+            )}
+          </div>
         </div>
       )}
     </section>

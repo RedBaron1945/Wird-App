@@ -84,6 +84,10 @@ export interface StudentProfile {
   pendingTarget?: StudentTarget;
   pendingTargetEffectiveDate?: string; // YYYY-MM-DD (الأحد القادم)
   targetPolicyVersion?: string;
+  /** نسخة للعرض فقط عند المشرف — لا تُستخدم في حساب الطالب */
+  streakCurrent?: number;
+  streakBest?: number;
+  streakUpdatedAt?: string;
 }
 
 /** ملف المشرف (مستند في supervisors) */
@@ -191,6 +195,7 @@ export interface StudentStats {
   daysLogged: number;
   streakDays: number;
   bestStreakDays: number;
+  streakReachedLoadedEdge?: boolean;
   lastLoggedDate: string | null;
   loggedOnSelectedDate: boolean;
   selectedDayHifzPages: number;

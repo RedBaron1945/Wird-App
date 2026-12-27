@@ -213,7 +213,7 @@ export function SupportCircleModal({
             <button
               type="submit"
               disabled={busy}
-              className="min-h-[44px] px-5 rounded-xl bg-[#0D1117] hover:bg-[#1e2530] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
+              className="min-h-[44px] px-5 rounded-xl bg-[#E65300] hover:bg-[#CC4900] disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Save size={15} />
               <span>{busy ? 'جاري الحفظ...' : 'حفظ الحلقة'}</span>

@@ -12,11 +12,6 @@ import {
  * دوال تطبيع نقية لتحويل مستندات Firestore الخام إلى نماذج بيانات موحّدة للتطبيق.
  * تضمن تعبئة القيم الافتراضية الآمنة عند غياب أي حقل في قاعدة البيانات.
  */
-/**
- * دوال «التطبيع» (Normalization): تحويل مستندات Firestore الخام إلى أنواع التطبيق.
- * || لماذا؟ البيانات في Firestore قد تكون ناقصة أو بشكل قديم، فهذه الدوال تضمن
- * أن لكل حقل قيمة صحيحة (قيمة افتراضية آمنة عند غيابه) قبل وصوله للواجهة.
- */
 import {
   CircleRecord,
   DailyWirdEntry,
@@ -48,6 +43,22 @@ export function normalizeStudentDoc(
     pickNonEmptyString(data.fullName) ??
     (fallbackEmail.split('@')[0] || 'طالب');
 
+  // قراءة حقول سلسلة الالتزام المحفوظة للعرض عند المشرف
+  const streakCurrent =
+    typeof data.streakCurrent === 'number' && Number.isFinite(data.streakCurrent)
+      ? Math.max(0, Math.floor(data.streakCurrent))
+      : undefined;
+  const streakBest =
+    typeof data.streakBest === 'number' && Number.isFinite(data.streakBest)
+      ? Math.max(0, Math.floor(data.streakBest))
+      : undefined;
+  const streakUpdatedAt = pickNonEmptyString(data.streakUpdatedAt);
+  const streakFields = {
+    ...(streakCurrent !== undefined ? { streakCurrent } : {}),
+    ...(streakBest !== undefined ? { streakBest } : {}),
+    ...(streakUpdatedAt !== undefined ? { streakUpdatedAt } : {}),
+  };
+
   // تطبيق الأهداف الموحّدة فورًا للطلاب الذين لم تُحدَّث مستنداتهم بعد لإصدار السياسة الموحّدة
   if (policyVersion !== UNIFIED_TARGET_POLICY_VERSION) {
     return {
@@ -60,6 +71,7 @@ export function normalizeStudentDoc(
       lastLoginAt: pickNonEmptyString(data.lastLoginAt),
       target: { ...DEFAULT_STUDENT_TARGET },
       targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
+      ...streakFields,
     };
   }
 
@@ -156,6 +168,7 @@ export function normalizeStudentDoc(
     lastLoginAt: pickNonEmptyString(data.lastLoginAt),
     target: effectiveTarget,
     targetPolicyVersion: policyVersion,
+    ...streakFields,
   };
 }
 

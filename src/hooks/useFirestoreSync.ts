@@ -14,14 +14,17 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import { UNIFIED_TARGET_POLICY_VERSION } from '../data/linkedAccounts';
+import { BASAIR_SUPERVISOR_UID, UNIFIED_TARGET_POLICY_VERSION } from '../data/linkedAccounts';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   cleanupEmptyWirdEntryDoc,
   cleanupLegacyStudentDoc,
   sanitizeWirdEntryForFirestore,
 } from '../services/firestoreCleanup';
-import { migrateStudentTargetsIfNeeded } from '../services/seedLinkedStudents';
+import {
+  migrateStudentTargetsIfNeeded,
+  seedBasairStudentsForSupervisorIfUnseeded,
+} from '../services/seedLinkedStudents';
 import {
   addPendingEntryId,
   loadCachedEntries,
@@ -250,6 +253,10 @@ function subscribeSupervisorSync(
         );
       });
 
+      if (supervisorId === BASAIR_SUPERVISOR_UID) {
+        void seedBasairStudentsForSupervisorIfUnseeded(new Set(liveStudents.map((s) => s.id)));
+      }
+
       setStudents(liveStudents.sort((a, b) => a.name.localeCompare(b.name, 'ar')));
     },
     onError,
@@ -308,6 +315,7 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
     getRelativeDateISO(STUDENT_INITIAL_WINDOW_DAYS),
   );
   const [loadingOlderEntries, setLoadingOlderEntries] = useState<boolean>(false);
+  const [entriesSynced, setEntriesSynced] = useState<boolean>(false);
 
   // نسخ في refs لاستخدامها داخل الدوال دون إعادة إنشائها
   const loadedSinceRef = useRef<string>(loadedSinceDate);
@@ -350,6 +358,7 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
     const sinceDateISO = getRelativeDateISO(initialDays);
     loadedSinceRef.current = sinceDateISO;
     setLoadedSinceDate(sinceDateISO);
+    setEntriesSynced(false);
 
     void ensureLinkedAccountsInFirestore(profile.id, profile.email);
 
@@ -380,6 +389,7 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
         }
       },
       onEntriesSnapshot: () => {
+        if (active) setEntriesSynced(true);
         void flushPendingEntriesToFirestore(role, profile.id).then((remaining) => {
           if (active) savePendingEntryIds(remaining);
         });
@@ -414,12 +424,12 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
 
   // تحميل سجلات أقدم عند الطلب فقط (بفترة إضافية أو حتى تاريخ معيّن) بقراءة لمرة واحدة
   const loadOlderEntries = useCallback(
-    async (targetDateISO?: string) => {
-      if (!currentUser || currentUser.role === 'support') return;
-      if (loadingOlderRef.current) return;
+    async (targetDateISO?: string): Promise<number> => {
+      if (!currentUser || currentUser.role === 'support') return 0;
+      if (loadingOlderRef.current) return 0;
 
       const currentSince = loadedSinceRef.current;
-      if (targetDateISO && targetDateISO >= currentSince) return;
+      if (targetDateISO && targetDateISO >= currentSince) return 0;
 
       const defaultNextSince = subtractDaysFromISO(currentSince, LOAD_MORE_STEP_DAYS);
       const nextSince =
@@ -460,8 +470,10 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
         if (fetched.length > 0) {
           setEntries((prev) => mergeOlderEntries(prev, fetched));
         }
+        return fetched.length;
       } catch (error) {
         handleFirestoreError(error, OperationType.LIST, 'wird_entries');
+        return 0;
       } finally {
         loadingOlderRef.current = false;
         setLoadingOlderEntries(false);
@@ -597,6 +609,7 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
     lateExceptions,
     loadedSinceDate,
     loadingOlderEntries,
+    entriesSynced,
     loadOlderEntries,
     firestoreWarning,
     clearWarning,

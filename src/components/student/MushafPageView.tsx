@@ -1,23 +1,22 @@
 /**
- * عارض صفحة المصحف بالرسم العثماني:
- * - تخطيط المصحف (15 سطرًا بضبط كامل للأسطر وتوزيع ثابت مع clamp() لعرض الصفحة كاملة دون تمرير)
- * - وضع «تكبير» يحوّل العرض إلى نص منساب مريح للقراءة
- * - رأس زخرفي رفيع (السورة + الجزء/الحزب) ورقم الصفحة وأسهم RTL أسفل الصفحة
- * - علامة نهاية الآية ﴿N﴾ بحجم 0.8em ولون #b08d3c
- * - تظليل برتقالي فاتح مع علامتي «البداية» و«النهاية» وbox-decoration-break: clone
- * - لمس آمن (تجاهل الحركة > 8px)، سحب أفقي لتقليب الصفحات، وضغط طويل لقائمة «اجعلها البداية / النهاية»
- * - وضع نهاري كريمي (#fbf7ee / #1f2937) ووضع ليلي اختياري.
+ * عارض صفحة المصحف بالرسم العثماني بخط قرآني محلي مضمّن:
+ * - عرض الآيات كعناصر display:inline داخل فقرة واحدة بمحاذاة طبيعية (يمين أو توسيط) وبلا justify أو تمديد للسطر الأخير
+ * - تغليف آخر كلمة في كل آية مع رقمها ﴿N﴾ داخل span.ayah-tail (white-space: nowrap) لمنع انفصال الرقم عن كلمته
+ * - البسملة بتوسيط متوازن (text-align: center; text-wrap: balance)
+ * - تظليل برتقالي فاتح للآيات المحددة مع box-decoration-break: clone وعلامتي «البداية» و«النهاية»
+ * - زر «حدد السورة كاملة» بجانب اسم السورة، ولمس آمن وسحب لتقليب الصفحات وضغط طويل لقائمة البداية/النهاية.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { AlertCircle, Check, CheckSquare, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import {
   getChapterNameFromList,
   MushafChapter,
-  MushafLine,
   MushafPageData,
+  MushafPageVerseWords,
+  MushafWord,
 } from '../../services/quranApi';
 import { VerseSelection } from '../../types';
-import { MushafLayoutMode } from './MushafDisplayPopover';
+import { MushafTextAlign } from './MushafDisplayPopover';
 
 // نص البسملة الذي يظهر في بداية السور
 const BISMILLAH_TEXT = 'بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ';
@@ -28,13 +27,18 @@ const TAP_MOVE_THRESHOLD_PX = 8;
 const LONG_PRESS_MS = 460;
 
 // أحجام الخط المتاحة لكل درجة (في وضع المصحف ووضع النص المتصل)
-const MUSHAF_CLAMP_BY_STEP = [
-  'clamp(13px, 3.65vw, 19px)',
-  'clamp(14.5px, 4.05vw, 21px)',
-  'clamp(16px, 4.45vw, 23px)',
-] as const;
+// معاملات التكبير والتصغير فوق الحجم الافتراضي clamp(1.35rem, 1.05rem + 1.4vw, 1.9rem)
+const FONT_SCALE_BY_STEP = [0.88, 1, 1.12, 1.24, 1.38] as const;
 
-const FLOW_SIZE_BY_STEP = [20, 22, 24, 27, 30, 34] as const;
+// عتبة عدد الكلمات لاعتبار المقطع قصيرًا (سورة قصيرة أو بضع آيات) وتطبيق text-wrap: balance عليه
+const SHORT_PARAGRAPH_WORD_LIMIT = 45;
+
+const ARABIC_INDIC_DIGITS = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'] as const;
+
+// تحويل رقم الآية الرقمي إلى أرقام عربية مشرقية دقيقة (يضمن ظهور ١ كـ ١ دائمًا دون التباس)
+function toArabicIndicDigits(value: number): string {
+  return String(value).replace(/\d/g, (d) => ARABIC_INDIC_DIGITS[Number(d)]);
+}
 
 // القائمة التي تظهر عند الضغط الطويل على آية
 interface VerseContextMenu {
@@ -43,6 +47,12 @@ interface VerseContextMenu {
   verseNumber: number;
   x: number;
   y: number;
+}
+
+interface SurahSection {
+  chapterId: number;
+  startsHere: boolean;
+  verses: MushafPageVerseWords[];
 }
 
 interface MushafPageViewProps {
@@ -55,12 +65,14 @@ interface MushafPageViewProps {
   orderedStart: VerseSelection | null;
   orderedEnd: VerseSelection | null;
   scrollTarget: { verseKey: string; token: number } | null;
-  layoutMode: MushafLayoutMode;
+  textAlign: MushafTextAlign;
   fontSizeStep: number;
   nightMode: boolean;
   canGoPrevious: boolean;
   canGoNext: boolean;
+  selectingSurahId?: number | null;
   onTapVerse: (verseKey: string) => void;
+  onSelectWholeSurah: (chapterId: number) => void;
   onSetVerseAsStart: (verseKey: string) => void;
   onSetVerseAsEnd: (verseKey: string) => void;
   onSwipePreviousPage: () => void;
@@ -69,31 +81,22 @@ interface MushafPageViewProps {
   onRetry: () => void;
 }
 
-// يجمّع كلمات السطر المتجاورة حسب الآية لجعل النقر على أي جزء من الآية يحددها كاملة
-function groupLineWordsByVerse(line: MushafLine) {
-  const segments: {
-    verseKey: string;
-    verseId: number;
-    chapterId: number;
-    verseNumber: number;
-    words: MushafLine['words'];
-  }[] = [];
-
-  for (const w of line.words) {
-    const lastSeg = segments[segments.length - 1];
-    if (lastSeg && lastSeg.verseKey === w.verseKey) {
-      lastSeg.words.push(w);
+// يجمّع آيات الصفحة في مقاطع حسب السورة بحيث تكون آيات كل سورة داخل فقرة واحدة نظيفة
+function groupVerseBlocksBySurah(verseBlocks: MushafPageVerseWords[]): SurahSection[] {
+  const sections: SurahSection[] = [];
+  for (const vb of verseBlocks) {
+    const last = sections[sections.length - 1];
+    if (last && last.chapterId === vb.chapterId && vb.verseNumber !== 1) {
+      last.verses.push(vb);
     } else {
-      segments.push({
-        verseKey: w.verseKey,
-        verseId: w.verseId,
-        chapterId: w.chapterId,
-        verseNumber: w.verseNumber,
-        words: [w],
+      sections.push({
+        chapterId: vb.chapterId,
+        startsHere: vb.verseNumber === 1,
+        verses: [vb],
       });
     }
   }
-  return segments;
+  return sections;
 }
 
 // عرض صفحة المصحف: الأسطر والآيات، السحب للتنقل، والنقر لاختيار الآيات
@@ -107,12 +110,14 @@ export function MushafPageView({
   orderedStart,
   orderedEnd,
   scrollTarget,
-  layoutMode,
+  textAlign,
   fontSizeStep,
   nightMode,
   canGoPrevious,
   canGoNext,
+  selectingSurahId = null,
   onTapVerse,
+  onSelectWholeSurah,
   onSetVerseAsStart,
   onSetVerseAsEnd,
   onSwipePreviousPage,
@@ -191,15 +196,10 @@ export function MushafPageView({
     });
   }, [loadingPage, pageData, scrollTarget]);
 
-  // خريطة أول وآخر سطر لكل آية على الصفحة لوضع علامتي «البداية» و«النهاية» مرة واحدة بدقة
-  const verseLineOccurrence = useMemo(() => {
-    const map = new Map<string, { firstLine: number; lastLine: number }>();
-    if (!pageData) return map;
-    for (const v of pageData.verses) {
-      map.set(v.verseKey, { firstLine: v.firstLine, lastLine: v.lastLine });
-    }
-    return map;
-  }, [pageData]);
+  const surahSections = useMemo(
+    () => (pageData ? groupVerseBlocksBySurah(pageData.verseBlocks) : []),
+    [pageData],
+  );
 
   const openVerseContextMenu = (
     verseKey: string,
@@ -364,6 +364,35 @@ export function MushafPageView({
     return `سورة ${firstName} · ${getChapterNameFromList(chapters, lastCh)}`;
   })();
 
+  // التحقق إن كانت السورة محددة بالكامل حاليًا (من الآية 1 إلى آخر آية)
+  const isSurahFullySelected = (chId: number): boolean => {
+    const chapter = chapters.find((c) => c.id === chId);
+    if (!chapter || !orderedStart || !orderedEnd) return false;
+    return (
+      orderedStart.chapterId === chId &&
+      orderedStart.verseNumber === 1 &&
+      orderedEnd.chapterId === chId &&
+      orderedEnd.verseNumber === chapter.versesCount
+    );
+  };
+
+  // السور التي يظهر لها عنوان داخل الصفحة (لتفادي تكرار الزر في رأس الصفحة وعنوان السورة معًا)
+  const headerSurahAction = (() => {
+    if (loadingPage || !pageData || pageData.verses.length === 0 || chapters.length === 0) {
+      return null;
+    }
+    const startingChapterIds = new Set(Object.values(pageData.surahStartsByLine).flat());
+    const firstCh = pageData.verses[0].chapterId;
+    if (startingChapterIds.has(firstCh)) return null;
+    const lastCh = pageData.verses[pageData.verses.length - 1].chapterId;
+    const firstName = getChapterNameFromList(chapters, firstCh);
+    return {
+      chapterId: firstCh,
+      chapterName: firstName,
+      label: firstCh === lastCh ? 'حدد السورة كاملة' : `حدد ${firstName} كاملة`,
+    };
+  })();
+
   const juzHizbLabel = (() => {
     if (!pageData) return null;
     const parts: string[] = [];
@@ -372,10 +401,10 @@ export function MushafPageView({
     return parts.length > 0 ? parts.join(' · ') : null;
   })();
 
-  const mushafFontSize =
-    MUSHAF_CLAMP_BY_STEP[Math.max(0, Math.min(MUSHAF_CLAMP_BY_STEP.length - 1, fontSizeStep))];
-  const flowFontSize =
-    FLOW_SIZE_BY_STEP[Math.max(0, Math.min(FLOW_SIZE_BY_STEP.length - 1, fontSizeStep))];
+  const fontScale =
+    FONT_SCALE_BY_STEP[Math.max(0, Math.min(FONT_SCALE_BY_STEP.length - 1, fontSizeStep))];
+  const scaledFontSize =
+    fontScale === 1 ? undefined : `calc(clamp(1.35rem, 1.05rem + 1.4vw, 1.9rem) * ${fontScale})`;
 
   const getVerseHighlightBg = (
     isSelected: boolean,
@@ -395,57 +424,133 @@ export function MushafPageView({
     </span>
   );
 
-  const renderVerseWords = (words: MushafLine['words']) =>
-    words.map((w) =>
-      w.charType === 'end' ? (
-        <span
-          key={w.id}
-          className="inline whitespace-nowrap mx-[0.15em]"
-          style={{
-            fontSize: '0.8em',
-            color: nightMode ? '#d4b15e' : '#b08d3c',
-          }}
-        >
-          ﴿{w.textUthmani}﴾
-        </span>
-      ) : (
-        <React.Fragment key={w.id}>{w.textUthmani} </React.Fragment>
-      ),
+  // رمز نهاية الآية القياسي ۝ (U+06DD) متبوعًا بالرقم مباشرة ليرسمه خط Amiri Quran موسّطًا تلقائيًا
+  const renderAyahEndMarker = (verseNumber: number) => (
+    <span
+      className="mushaf-ayah-end"
+      style={{
+        color: nightMode ? '#d4b15e' : '#a88332',
+      }}
+    >
+      {'\u06DD'}
+      {toArabicIndicDigits(verseNumber)}
+    </span>
+  );
+
+  // تغليف آخر كلمة في كل آية مع رمز نهايتها ۝N داخل span.ayah-tail (white-space: nowrap)
+  const renderVerseWords = (words: MushafWord[], verseNumber: number) => {
+    if (words.length === 0) return null;
+
+    const lastWord = words[words.length - 1];
+    const hasTrailingEnd = lastWord.charType === 'end';
+
+    if (hasTrailingEnd) {
+      if (words.length === 1) {
+        return (
+          <span className="ayah-tail" style={{ whiteSpace: 'nowrap' }}>
+            {renderAyahEndMarker(verseNumber)}
+          </span>
+        );
+      }
+
+      const precedingWord = words[words.length - 2];
+      const leadingWords = words.slice(0, -2);
+
+      return (
+        <>
+          {leadingWords.map((w) =>
+            w.charType === 'end' ? (
+              <React.Fragment key={w.id}>{renderAyahEndMarker(w.verseNumber)} </React.Fragment>
+            ) : (
+              <React.Fragment key={w.id}>{w.textUthmani} </React.Fragment>
+            ),
+          )}
+          <span className="ayah-tail" style={{ whiteSpace: 'nowrap' }}>
+            {precedingWord.textUthmani} {renderAyahEndMarker(verseNumber)}
+          </span>
+        </>
+      );
+    }
+
+    return words.map((w, idx) => (
+      <React.Fragment key={w.id}>
+        {w.charType === 'end' ? renderAyahEndMarker(w.verseNumber) : w.textUthmani}
+        {idx < words.length - 1 ? ' ' : ''}
+      </React.Fragment>
+    ));
+  };
+
+  const renderSelectSurahButton = (chId: number, label: string, chapterName: string) => {
+    const isLoading = selectingSurahId === chId;
+    const isFullySelected = isSurahFullySelected(chId);
+    const isDisabled = chapters.length === 0 || selectingSurahId !== null;
+
+    return (
+      <button
+        type="button"
+        disabled={isDisabled}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelectWholeSurah(chId);
+        }}
+        aria-label={`حدد سورة ${chapterName} كاملة`}
+        aria-pressed={isFullySelected}
+        className={`min-h-[26px] px-2 py-0.5 rounded-md border text-[11px] font-bold inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer disabled:opacity-50 ${
+          isFullySelected
+            ? 'bg-[#E65300] border-[#E65300] text-white'
+            : nightMode
+              ? 'bg-[#E65300]/15 border-[#E65300]/40 text-[#fdba74] hover:bg-[#E65300] hover:text-white'
+              : 'bg-[#fff4ec] border-[#f0c5a6] text-[#C2410C] hover:bg-[#E65300] hover:border-[#E65300] hover:text-white'
+        }`}
+      >
+        {isLoading ? (
+          <Loader2 size={12} className="animate-spin shrink-0" aria-hidden="true" />
+        ) : isFullySelected ? (
+          <Check size={12} strokeWidth={2.5} className="shrink-0" aria-hidden="true" />
+        ) : (
+          <CheckSquare size={12} className="shrink-0" aria-hidden="true" />
+        )}
+        <span>{isFullySelected ? 'تم تحديد السورة' : label}</span>
+      </button>
     );
+  };
 
   const renderSurahBanner = (chId: number) => {
     const chapter = chapters.find((c) => c.id === chId);
+    const chapterName = chapter?.nameArabic ?? String(chId);
     return (
-      <div key={`surah-banner-${chId}`} className="my-1.5">
+      <div key={`surah-banner-${chId}`} className="max-w-[38rem] mx-auto mt-2 mb-1.5">
         <div
-          className={`w-full py-1 px-3 rounded-lg border text-center relative ${
+          className={`w-full py-1 px-2.5 sm:px-3 rounded-lg border flex items-center justify-between gap-2 relative ${
             nightMode
               ? 'bg-[#222836] border-[#3d4759] text-[#ece7db]'
               : 'bg-[#f5ecd7]/90 border-[#d6c294] text-[#2a2215]'
           }`}
         >
-          <span className="font-display text-xs sm:text-sm font-bold">
-            سورة {chapter?.nameArabic ?? chId}
+          <span className="font-display text-xs sm:text-sm font-bold truncate">
+            سورة {chapterName}
           </span>
+          {renderSelectSurahButton(chId, 'حدد السورة كاملة', chapterName)}
         </div>
         {chapter?.bismillahPre && (
-          <div
-            className={`font-mushaf text-center mt-0.5 leading-[2.0] ${
+          <p
+            dir="rtl"
+            className={`mushaf-bismillah font-mushaf mt-1.5 mb-0.5 ${
               nightMode ? 'text-[#ece7db]' : 'text-[#1f2937]'
             }`}
             style={{
-              fontSize:
-                layoutMode === 'mushaf' ? mushafFontSize : `${Math.max(19, flowFontSize - 2)}px`,
+              fontSize: scaledFontSize ?? 'clamp(1.25rem, 1rem + 1.2vw, 1.75rem)',
             }}
           >
             {BISMILLAH_TEXT}
-          </div>
+          </p>
         )}
       </div>
     );
   };
 
   const isCenteredSpecialPage = currentPage === 1 || currentPage === 2;
+  const resolvedParagraphAlign: MushafTextAlign = isCenteredSpecialPage ? 'center' : textAlign;
 
   return (
     <div
@@ -457,30 +562,37 @@ export function MushafPageView({
         pageTouchRef.current = null;
         setSwipeOffsetX(0);
       }}
-      className={`rounded-2xl border px-3 sm:px-5 pt-2 pb-2 flex flex-col transition-transform duration-150 ease-out ${
-        layoutMode === 'mushaf' ? 'min-h-full justify-between' : ''
-      } ${
+      className={`rounded-2xl border px-3 sm:px-6 pt-2 pb-2.5 flex flex-col min-h-full justify-between transition-transform duration-150 ease-out ${
         nightMode
           ? 'bg-[#1a1f29] border-[#2d3545] text-[#ece7db]'
           : 'bg-[#fbf7ee] border-[#e4d9c3] text-[#1f2937]'
       }`}
       style={swipeOffsetX !== 0 ? { transform: `translateX(${swipeOffsetX}px)` } : undefined}
     >
-      {/* رأس الصفحة الصغير بإطار زخرفي رفيع (السورة + الجزء/الحزب) */}
+      {/* رأس الصفحة الصغير بإطار زخرفي رفيع (السورة + زر تحديد السورة كاملة + الجزء/الحزب) */}
       <div
-        className={`flex items-center justify-between gap-2 pb-1.5 mb-1 border-b shrink-0 ${
+        className={`flex items-center justify-between gap-2 pb-1.5 mb-2 border-b shrink-0 ${
           nightMode ? 'border-[#2e3748]' : 'border-[#e5d8bc]'
         }`}
       >
-        <span
-          className={`text-[11px] font-bold px-2 py-0.5 rounded-md border truncate ${
-            nightMode
-              ? 'border-[#3d4759] bg-[#222836] text-[#e8dfc8]'
-              : 'border-[#d7c49b] bg-[#f5ecd7]/70 text-[#4a3b20]'
-          }`}
-        >
-          {pageSurahLabel ?? `صفحة ${currentPage}`}
-        </span>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span
+            className={`text-[11px] font-bold px-2 py-0.5 rounded-md border truncate ${
+              nightMode
+                ? 'border-[#3d4759] bg-[#222836] text-[#e8dfc8]'
+                : 'border-[#d7c49b] bg-[#f5ecd7]/70 text-[#4a3b20]'
+            }`}
+          >
+            {pageSurahLabel ?? `صفحة ${currentPage}`}
+          </span>
+
+          {headerSurahAction &&
+            renderSelectSurahButton(
+              headerSurahAction.chapterId,
+              headerSurahAction.label,
+              headerSurahAction.chapterName,
+            )}
+        </div>
 
         {juzHizbLabel && (
           <span
@@ -493,7 +605,7 @@ export function MushafPageView({
         )}
       </div>
 
-      {/* متن الصفحة: تخطيط المصحف (15 سطرًا ثابتة) أو وضع التكبير المنساب */}
+      {/* متن الصفحة: فقرة نصية طبيعية بآيات display:inline بلا justify أو تمديد للسطر الأخير */}
       {loadingPage ? (
         <div
           className={`flex-1 py-16 flex flex-col items-center justify-center gap-2.5 ${
@@ -516,59 +628,53 @@ export function MushafPageView({
           </button>
         </div>
       ) : pageData ? (
-        layoutMode === 'mushaf' ? (
-          <div className="flex-1 flex flex-col justify-between py-0.5">
-            {pageData.lines.map((line) => {
-              const startingChapters = pageData.surahStartsByLine[line.lineNumber] ?? [];
-              const verseSegments = groupLineWordsByVerse(line);
-              const wordCount = line.words.filter((w) => w.charType !== 'end').length;
-              const useCentered = isCenteredSpecialPage || wordCount < 3;
+        <div className="flex-1 py-1 space-y-3">
+          {surahSections.map((section, sectionIdx) => {
+            const sectionWordCount = section.verses.reduce(
+              (sum, vb) => sum + vb.words.filter((w) => w.charType !== 'end').length,
+              0,
+            );
+            const isShortParagraph = sectionWordCount <= SHORT_PARAGRAPH_WORD_LIMIT;
 
-              return (
-                <React.Fragment key={line.lineNumber}>
-                  {startingChapters.map((chId) => renderSurahBanner(chId))}
+            return (
+              <div key={`${section.chapterId}-${sectionIdx}`}>
+                {section.startsHere && renderSurahBanner(section.chapterId)}
 
-                  <div
-                    dir="rtl"
-                    className={`font-mushaf overflow-visible ${
-                      useCentered ? 'mushaf-line-centered' : 'mushaf-line-justified'
-                    }`}
-                    style={{
-                      fontSize: mushafFontSize,
-                      lineHeight: 2.1,
-                    }}
-                  >
-                    {verseSegments.map((seg, segIdx) => {
-                      const isSelected =
-                        selectedBounds !== null &&
-                        seg.verseId >= selectedBounds.minId &&
-                        seg.verseId <= selectedBounds.maxId;
-                      const isStart = Boolean(orderedStart && seg.verseId === orderedStart.verseId);
-                      const isEnd = Boolean(orderedEnd && seg.verseId === orderedEnd.verseId);
-                      const occ = verseLineOccurrence.get(seg.verseKey);
-                      const showStartBadge = isStart && (!occ || occ.firstLine === line.lineNumber);
-                      const showEndBadge = isEnd && (!occ || occ.lastLine === line.lineNumber);
-                      const bgColor = getVerseHighlightBg(isSelected, isStart, isEnd);
+                <p
+                  dir="rtl"
+                  className={`mushaf-text-flow font-mushaf ${
+                    isShortParagraph ? 'mushaf-text-balance' : 'mushaf-text-pretty'
+                  } ${resolvedParagraphAlign === 'center' ? 'text-center' : 'text-right'}`}
+                  style={scaledFontSize ? { fontSize: scaledFontSize } : undefined}
+                >
+                  {section.verses.map((vb, verseIdx) => {
+                    const isSelected =
+                      selectedBounds !== null &&
+                      vb.verseId >= selectedBounds.minId &&
+                      vb.verseId <= selectedBounds.maxId;
+                    const isStart = Boolean(orderedStart && vb.verseId === orderedStart.verseId);
+                    const isEnd = Boolean(orderedEnd && vb.verseId === orderedEnd.verseId);
+                    const bgColor = getVerseHighlightBg(isSelected, isStart, isEnd);
 
-                      return (
+                    return (
+                      <React.Fragment key={vb.verseKey}>
                         <span
-                          key={`${line.lineNumber}-${seg.verseKey}-${segIdx}`}
-                          data-verse-key={seg.verseKey}
+                          data-verse-key={vb.verseKey}
                           role="button"
                           tabIndex={0}
                           onPointerDown={(e) =>
-                            handleVersePointerDown(e, seg.verseKey, seg.chapterId, seg.verseNumber)
+                            handleVersePointerDown(e, vb.verseKey, vb.chapterId, vb.verseNumber)
                           }
                           onPointerMove={handleVersePointerMove}
                           onPointerUp={handleVersePointerUp}
                           onPointerCancel={handleVersePointerCancel}
-                          onClick={() => handleVerseClick(seg.verseKey)}
+                          onClick={() => handleVerseClick(vb.verseKey)}
                           onContextMenu={(e) => {
                             e.preventDefault();
                             openVerseContextMenu(
-                              seg.verseKey,
-                              seg.chapterId,
-                              seg.verseNumber,
+                              vb.verseKey,
+                              vb.chapterId,
+                              vb.verseNumber,
                               e.clientX,
                               e.clientY,
                             );
@@ -576,89 +682,30 @@ export function MushafPageView({
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
-                              onTapVerse(seg.verseKey);
+                              onTapVerse(vb.verseKey);
                             }
                           }}
                           style={bgColor ? { backgroundColor: bgColor } : undefined}
-                          className="mushaf-verse-span inline cursor-pointer px-[0.16em] py-[0.06em] transition-colors touch-manipulation select-none"
+                          className="mushaf-verse-span inline cursor-pointer px-[0.14em] py-[0.06em] transition-colors touch-manipulation select-none"
                         >
-                          {showStartBadge && renderBadge('البداية')}
-                          {renderVerseWords(seg.words)}
-                          {showEndBadge && renderBadge('النهاية')}
+                          {isStart && renderBadge('البداية')}
+                          {renderVerseWords(vb.words, vb.verseNumber)}
+                          {isEnd && renderBadge('النهاية')}
                         </span>
-                      );
-                    })}
-                  </div>
-                </React.Fragment>
-              );
-            })}
-          </div>
-        ) : (
-          /* وضع «تكبير»: نص منساب مريح بـ span واحد لكل آية مع box-decoration-break: clone */
-          <div
-            dir="rtl"
-            className="py-1.5 font-mushaf text-justify overflow-visible"
-            style={{
-              fontSize: `${flowFontSize}px`,
-              lineHeight: 2.1,
-            }}
-          >
-            {pageData.verseBlocks.map((vb) => {
-              const isSelected =
-                selectedBounds !== null &&
-                vb.verseId >= selectedBounds.minId &&
-                vb.verseId <= selectedBounds.maxId;
-              const isStart = Boolean(orderedStart && vb.verseId === orderedStart.verseId);
-              const isEnd = Boolean(orderedEnd && vb.verseId === orderedEnd.verseId);
-              const bgColor = getVerseHighlightBg(isSelected, isStart, isEnd);
-
-              return (
-                <React.Fragment key={vb.verseKey}>
-                  {vb.verseNumber === 1 && renderSurahBanner(vb.chapterId)}
-                  <span
-                    data-verse-key={vb.verseKey}
-                    role="button"
-                    tabIndex={0}
-                    onPointerDown={(e) =>
-                      handleVersePointerDown(e, vb.verseKey, vb.chapterId, vb.verseNumber)
-                    }
-                    onPointerMove={handleVersePointerMove}
-                    onPointerUp={handleVersePointerUp}
-                    onPointerCancel={handleVersePointerCancel}
-                    onClick={() => handleVerseClick(vb.verseKey)}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      openVerseContextMenu(
-                        vb.verseKey,
-                        vb.chapterId,
-                        vb.verseNumber,
-                        e.clientX,
-                        e.clientY,
-                      );
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        onTapVerse(vb.verseKey);
-                      }
-                    }}
-                    style={bgColor ? { backgroundColor: bgColor } : undefined}
-                    className="mushaf-verse-span inline cursor-pointer px-[0.2em] py-[0.08em] transition-colors touch-manipulation select-none"
-                  >
-                    {isStart && renderBadge('البداية')}
-                    {renderVerseWords(vb.words)}
-                    {isEnd && renderBadge('النهاية')}
-                  </span>{' '}
-                </React.Fragment>
-              );
-            })}
-          </div>
-        )
+                        {verseIdx < section.verses.length - 1 ? ' ' : ''}
+                      </React.Fragment>
+                    );
+                  })}
+                </p>
+              </div>
+            );
+          })}
+        </div>
       ) : null}
 
       {/* رقم الصفحة وأسهم التنقل البديلة (في RTL: السابقة على اليمين ›، التالية على اليسار ‹) */}
       <div
-        className={`flex items-center justify-between gap-2 pt-1.5 mt-1 border-t shrink-0 ${
+        className={`flex items-center justify-between gap-2 pt-1.5 mt-2 border-t shrink-0 ${
           nightMode ? 'border-[#2e3748]' : 'border-[#e5d8bc]'
         }`}
       >

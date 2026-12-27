@@ -99,6 +99,7 @@ interface RawWord {
   text_uthmani: string;
   line_number: number;
   page_number: number;
+  v1_page?: number;
 }
 
 interface RawVerse {
@@ -106,6 +107,7 @@ interface RawVerse {
   verse_number: number;
   verse_key: string;
   page_number: number;
+  v1_page?: number;
   juz_number?: number;
   hizb_number?: number;
   words: RawWord[];
@@ -164,7 +166,8 @@ function collectVerseWordsForPage(
   const pageWords: MushafWord[] = [];
 
   for (const rawWord of rawVerse.words ?? []) {
-    if (rawWord.page_number && rawWord.page_number !== safePage) continue;
+    const wordPage = rawWord.v1_page ?? rawWord.page_number;
+    if (wordPage && wordPage !== safePage) continue;
     const lineNum = rawWord.line_number || 1;
 
     const word: MushafWord = {
@@ -264,7 +267,7 @@ export async function getMushafPage(pageNumber: number): Promise<MushafPageData>
   const inflight = pagePromiseCache.get(safePage);
   if (inflight) return inflight;
 
-  const url = `${API_BASE}/verses/by_page/${safePage}?words=true&word_fields=text_uthmani,line_number,page_number&fields=verse_key,page_number,juz_number,hizb_number`;
+  const url = `${API_BASE}/verses/by_page/${safePage}?mushaf=2&per_page=50&words=true&word_fields=text_uthmani,line_number,v1_page,page_number&fields=verse_key,page_number,v1_page,juz_number,hizb_number`;
 
   const promise = fetch(url)
     .then((res) => {
@@ -286,7 +289,7 @@ export async function getMushafPage(pageNumber: number): Promise<MushafPageData>
   return promise;
 }
 
-// طلب نوع 3: جلب رقم الصفحة والمعرّف العام لآية مختارة من القائمة المنسدلة (سورة:آية)
+// طلب نوع 3: جلب رقم الصفحة والمعرّف العام لآية مختارة (سورة:آية)
 export async function getVerseSelectionByKey(
   chapterId: number,
   verseNumber: number,
@@ -296,14 +299,20 @@ export async function getVerseSelectionByKey(
   const cached = verseLocationCache.get(key);
   if (cached) return cached;
 
-  const url = `${API_BASE}/verses/by_key/${key}?fields=verse_key,page_number`;
+  const url = `${API_BASE}/verses/by_key/${key}?fields=verse_key,page_number,v1_page`;
   const res = await fetch(url);
   if (!res.ok) {
     throw new Error(`تعذّر الوصول إلى الآية ${verseNumber}.`);
   }
 
   const data: {
-    verse: { id: number; verse_key: string; verse_number: number; page_number: number };
+    verse: {
+      id: number;
+      verse_key: string;
+      verse_number: number;
+      page_number: number;
+      v1_page?: number;
+    };
   } = await res.json();
 
   const selection: VerseSelection = {
@@ -312,7 +321,7 @@ export async function getVerseSelectionByKey(
     chapterId,
     chapterNameArabic: getChapterNameFromList(chapters, chapterId),
     verseNumber: data.verse.verse_number,
-    pageNumber: data.verse.page_number,
+    pageNumber: data.verse.v1_page ?? data.verse.page_number,
   };
 
   verseLocationCache.set(key, selection);

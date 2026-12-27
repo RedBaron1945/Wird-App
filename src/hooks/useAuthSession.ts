@@ -11,6 +11,8 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import {
+  BASAIR_STUDENTS,
+  BASAIR_SUPERVISOR_UID,
   DEFAULT_STUDENT_TARGET,
   LINKED_STUDENTS,
   LINKED_SUPERVISORS,
@@ -21,6 +23,7 @@ import {
 } from '../data/linkedAccounts';
 import { auth, db } from '../firebase';
 import { cleanupLegacyAccountDoc, cleanupLegacyStudentDoc } from '../services/firestoreCleanup';
+import { BASAIR_SEED_DOC_ID } from '../services/seedLinkedStudents';
 import { AuthUser } from '../types';
 import { normalizeStudentDoc, normalizeSupervisorDoc } from '../utils/wirdNormalizers';
 
@@ -58,14 +61,14 @@ async function recordUserLastLogin(user: AuthUser, force = false): Promise<void>
 // مفتاح في sessionStorage يمنع تكرار إنشاء مستندات الحسابات المرتبطة في نفس الجلسة
 const LINKED_ENSURED_SESSION_KEY = 'wird_linked_ensured_v1';
 
-// يضمن وجود مستند الحساب المرتبط في Firestore مرة واحدة لكل جلسة (للمشرف أو لأي طالب في القائمة المرتبطة)
+// يضمن وجود مستند الحساب المرتبط في Firestore مرة واحدة لكل جلسة (للمشرفين أو لأي طالب في القائمة المرتبطة)
 export async function ensureLinkedAccountsInFirestore(
   activeUid: string,
   activeEmail: string,
 ): Promise<void> {
-  const isLinkedSupervisor = activeUid === SUPERVISOR_UID;
+  const linkedSupervisor = LINKED_SUPERVISORS[activeUid];
   const linkedStudent = LINKED_STUDENTS[activeUid];
-  if (!isLinkedSupervisor && !linkedStudent) {
+  if (!linkedSupervisor && !linkedStudent) {
     return;
   }
   try {
@@ -77,38 +80,47 @@ export async function ensureLinkedAccountsInFirestore(
   }
 
   try {
-    if (isLinkedSupervisor) {
-      const supervisor = LINKED_SUPERVISORS[SUPERVISOR_UID];
+    if (linkedSupervisor) {
       const payload = {
-        id: SUPERVISOR_UID,
-        name: supervisor.name,
-        email: activeEmail || supervisor.email,
-        title: supervisor.title,
-        circle: supervisor.circle ?? '',
+        id: activeUid,
+        name: linkedSupervisor.name,
+        email: activeEmail || linkedSupervisor.email,
+        title: linkedSupervisor.title,
+        circle: linkedSupervisor.circle ?? '',
         role: 'supervisor',
       };
 
       const [supSnap, userSnap] = await Promise.all([
-        getDoc(doc(db, 'supervisors', SUPERVISOR_UID)),
-        getDoc(doc(db, 'users', SUPERVISOR_UID)),
+        getDoc(doc(db, 'supervisors', activeUid)),
+        getDoc(doc(db, 'users', activeUid)),
       ]);
 
+      let allowCreateMissing = activeUid === SUPERVISOR_UID;
+      if (!supSnap.exists() && activeUid === BASAIR_SUPERVISOR_UID) {
+        const basairSeedSnap = await getDoc(doc(db, 'settings', BASAIR_SEED_DOC_ID));
+        allowCreateMissing = !basairSeedSnap.exists();
+      }
+
       if (!supSnap.exists()) {
-        await setDoc(doc(db, 'supervisors', SUPERVISOR_UID), payload);
+        if (allowCreateMissing) {
+          await setDoc(doc(db, 'supervisors', activeUid), payload);
+        }
       } else {
         await cleanupLegacyAccountDoc(
           'supervisors',
-          SUPERVISOR_UID,
+          activeUid,
           supSnap.data() as Record<string, unknown>,
         );
       }
 
       if (!userSnap.exists()) {
-        await setDoc(doc(db, 'users', SUPERVISOR_UID), payload);
+        if (allowCreateMissing || supSnap.exists()) {
+          await setDoc(doc(db, 'users', activeUid), payload);
+        }
       } else {
         await cleanupLegacyAccountDoc(
           'users',
-          SUPERVISOR_UID,
+          activeUid,
           userSnap.data() as Record<string, unknown>,
         );
       }
@@ -142,6 +154,37 @@ export async function ensureLinkedAccountsInFirestore(
 
         if (Object.keys(updates).length > 0) {
           await setDoc(studentRef, updates, { merge: true });
+        }
+      } else if (BASAIR_STUDENTS[activeUid]) {
+        const basairSeedSnap = await getDoc(doc(db, 'settings', BASAIR_SEED_DOC_ID));
+        if (!basairSeedSnap.exists()) {
+          const email = activeEmail || linkedStudent.email;
+          await Promise.all([
+            setDoc(
+              studentRef,
+              {
+                id: activeUid,
+                name: linkedStudent.name,
+                email,
+                circle: linkedStudent.circle,
+                target: { ...DEFAULT_STUDENT_TARGET },
+                targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
+                role: 'student',
+              },
+              { merge: true },
+            ),
+            setDoc(
+              doc(db, 'users', activeUid),
+              {
+                id: activeUid,
+                name: linkedStudent.name,
+                email,
+                circle: linkedStudent.circle,
+                role: 'student',
+              },
+              { merge: true },
+            ),
+          ]);
         }
       }
     }
@@ -208,16 +251,35 @@ async function resolveAuthUserFromFirestore(
     };
   }
 
-  if (uid === SUPERVISOR_UID) {
-    await ensureLinkedAccountsInFirestore(uid, email);
-    const supSnap = await fetchDocSafely('supervisors', uid);
-    const profile = supSnap?.exists()
-      ? normalizeSupervisorDoc(uid, supSnap.data(), email)
-      : { ...LINKED_SUPERVISORS[SUPERVISOR_UID], email };
-    return {
-      user: { role: 'supervisor', profile },
-      disabled: Boolean(profile.disabled),
-    };
+  const linkedSupervisor = LINKED_SUPERVISORS[uid];
+  if (linkedSupervisor) {
+    let allowLinkedSupervisor = true;
+    if (uid === BASAIR_SUPERVISOR_UID) {
+      const [existingSup, basairSeedSnap] = await Promise.all([
+        fetchDocSafely('supervisors', uid),
+        fetchDocSafely('settings', BASAIR_SEED_DOC_ID),
+      ]);
+      if (
+        existingSup !== null &&
+        !existingSup.exists() &&
+        basairSeedSnap !== null &&
+        basairSeedSnap.exists()
+      ) {
+        allowLinkedSupervisor = false;
+      }
+    }
+
+    if (allowLinkedSupervisor) {
+      await ensureLinkedAccountsInFirestore(uid, email);
+      const supSnap = await fetchDocSafely('supervisors', uid);
+      const profile = supSnap?.exists()
+        ? normalizeSupervisorDoc(uid, supSnap.data(), email)
+        : { ...linkedSupervisor, email };
+      return {
+        user: { role: 'supervisor', profile },
+        disabled: Boolean(profile.disabled),
+      };
+    }
   }
 
   const [supSnap, studentSnap, userSnap] = await Promise.all([
@@ -264,8 +326,21 @@ async function resolveAuthUserFromFirestore(
   }
 
   // إذا نجحت القراءة من Firestore ولم يُعثر على أي مستند فهذا يعني أن الحساب محذوف من الدعم الفني
+  // باستثناء طلاب حلقة «بصائر» الجدد قبل تشغيل دفعة التهيئة لأول مرة
   const allChecksSucceeded = supSnap !== null && studentSnap !== null && userSnap !== null;
   if (allChecksSucceeded) {
+    const basairStudent = BASAIR_STUDENTS[uid];
+    if (basairStudent) {
+      const basairSeedSnap = await fetchDocSafely('settings', BASAIR_SEED_DOC_ID);
+      if (basairSeedSnap !== null && !basairSeedSnap.exists()) {
+        await ensureLinkedAccountsInFirestore(uid, email);
+        return {
+          user: { role: 'student', profile: { ...basairStudent, email } },
+          disabled: false,
+        };
+      }
+    }
+
     return {
       user: {
         role: 'student',

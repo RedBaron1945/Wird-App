@@ -1,24 +1,21 @@
 /**
- * الحسابات المرتبطة افتراضيًا في Firebase (معرف الدعم والمشرف ومعرّفات طلاب حلقة تكوين النسيم).
- */
-/**
- * الحسابات المرتبطة افتراضيًا في Firebase (معرف الدعم والمشرف ومعرّفات طلاب حلقة تكوين النسيم).
- */
-/**
- * الحسابات المرتبطة مسبقًا: معرّف الدعم الفني والمشرف الأصلي وطلاب حلقة «تكوين النسيم».
+ * الحسابات المرتبطة مسبقًا: معرّف الدعم الفني والمشرفون وطلاب الحلقات المرتبطة («تكوين النسيم» و«بصائر»).
  * || تُستخدم كبيانات احتياطية عند الدخول (إن لم تُنشأ مستنداتهم في Firestore بعد)،
  * ولإنشاء هذه المستندات تلقائيًا عند أول دخول.
- * || مهم: SUPPORT_UID و SUPERVISOR_UID مكتوبان أيضًا في firestore.rules و cloudflare-worker/worker.js،
- * ويجب أن تتطابق القيم في الأماكن الثلاثة.
+ * || مهم: SUPPORT_UID و SUPERVISOR_UID و BASAIR_SUPERVISOR_UID مكتوبة أيضًا في firestore.rules،
+ * و SUPPORT_UID و SUPERVISOR_UID في cloudflare-worker/worker.js، ويجب أن تتطابق القيم.
  */
 import { StudentProfile, StudentTarget, SupervisorProfile, SupportProfile } from '../types';
 
 export const SUPPORT_UID = 'lSInGaCCBYaIs78ixqdmn7woXdu2';
 // مشرف حلقة «تكوين النسيم»
 export const SUPERVISOR_UID = 'YBmWBJx8zMftVQ0CvwMvrC0y6jj2';
+// مشرف حلقة «بصائر»
+export const BASAIR_SUPERVISOR_UID = 'XZsnEvtEdPYmbifBxozAMxhT0oD2';
 export const STUDENT_ANMAR_UID = 'Wod8sKAzS0YzCfdj93TmTXojLRk1';
 
 export const TAKWEEN_NASEEM_CIRCLE = 'تكوين النسيم';
+export const BASAIR_CIRCLE = 'بصائر';
 
 // رقم «سياسة الأهداف»: إن اختلف عن المحفوظ في ملف الطالب، يُعاد ضبط هدفه إلى DEFAULT_STUDENT_TARGET
 export const UNIFIED_TARGET_POLICY_VERSION = 'unified_1_20_15_v1';
@@ -46,6 +43,13 @@ export const LINKED_SUPERVISORS: Record<string, SupervisorProfile> = {
     email: '',
     title: 'مشرف الحلقة',
     circle: TAKWEEN_NASEEM_CIRCLE,
+  },
+  [BASAIR_SUPERVISOR_UID]: {
+    id: BASAIR_SUPERVISOR_UID,
+    name: 'محمد أشرف',
+    email: '',
+    title: 'مشرف الحلقة',
+    circle: BASAIR_CIRCLE,
   },
 };
 
@@ -107,16 +111,59 @@ const TAKWEEN_NASEEM_ROSTER: readonly [uid: string, name: string][] = [
 ];
 
 /** ملفات طلاب الحلقة المرتبطين، تُبنى من القائمة أعلاه بالهدف الافتراضي */
-export const LINKED_STUDENTS: Record<string, StudentProfile> = Object.fromEntries(
-  TAKWEEN_NASEEM_ROSTER.map(([id, name]) => [
-    id,
-    {
+const BASAIR_ROSTER: readonly [uid: string, name: string][] = [
+  ['DODDzC3LgqPpliO4htA9JnbZekY2', 'احمد بن سهل'],
+  ['2RLPp2a4l2UTljaGXOC4gizPMmg1', 'يزن فلمبان'],
+  ['gKfofx0vrHWaVwCLcuYnTSxmRY23', 'عبدالله طارق'],
+  ['1KOI772GZNYtCS7qLXgxqoYQ8Ay1', 'هاشم عبدالله'],
+  ['SJzt7ldjg1WYvGrHbDe5vmQ8FiZ2', 'محمد اليافعي'],
+  ['loRGajY17yRPd3E3sBxQq9GGuGY2', 'عثمان عسكر'],
+  ['ZKe6eePWncVO9DntEAIR4epdTMy2', 'علي عسكر'],
+  ['wZF0LVyMPIPqFRgjNKVXztvz8lt1', 'يوسف العليمي'],
+  ['gO48fwIK5pXDA70ouUakKlYMX8b2', 'عبدالرحمن باشميل'],
+  ['AJS5JXyRzyNf2mDjIgq82mp3Rf83', 'يوسف الصباحي'],
+  ['TODXPpPcO6RLw8gPp5Vw9k5FVZj2', 'يزن زكريا'],
+  ['CveRf0ljtlVXM9jPijTeKZLGdKX2', 'عبدالعزيز ساري'],
+  ['Dk6A3HoND9TAgtpqDLv9h4kCKFo1', 'محمد جهاد'],
+  ['tOwB3FFoEybjiLFwk0l5hkLPvA73', 'احمد جهاد'],
+  ['59bqA3ALJSSUy5ds06WIrubYoTy1', 'إبراهيم عيدروس'],
+  ['GPx8219bofUieg1f5RSBlt6POTK2', 'عبدالعزيز إسحاق'],
+  ['YdbhyKv7lTVBmnCvzLHgbgpmU1A3', 'عبيدة وائل'],
+  ['8pgnj6tB9hTGsNUL9uPUGepJOZh1', 'عمر وائل'],
+  ['oKuIXAxGvFWbaib3ta0AJY9zDhn1', 'عبدالرحمن الزهراوي'],
+  ['loMdNiIomXV3hU19kWtJ3kj0XRH3', 'صادق عباد'],
+];
+
+function buildCircleStudentsMap(
+  roster: readonly [uid: string, name: string][],
+  circle: string,
+): Record<string, StudentProfile> {
+  return Object.fromEntries(
+    roster.map(([id, name]) => [
       id,
-      name,
-      email: '',
-      circle: TAKWEEN_NASEEM_CIRCLE,
-      target: { ...DEFAULT_STUDENT_TARGET },
-      targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
-    },
-  ]),
+      {
+        id,
+        name,
+        email: '',
+        circle,
+        target: { ...DEFAULT_STUDENT_TARGET },
+        targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
+      },
+    ]),
+  );
+}
+
+export const TAKWEEN_STUDENTS: Record<string, StudentProfile> = buildCircleStudentsMap(
+  TAKWEEN_NASEEM_ROSTER,
+  TAKWEEN_NASEEM_CIRCLE,
 );
+
+export const BASAIR_STUDENTS: Record<string, StudentProfile> = buildCircleStudentsMap(
+  BASAIR_ROSTER,
+  BASAIR_CIRCLE,
+);
+
+export const LINKED_STUDENTS: Record<string, StudentProfile> = {
+  ...TAKWEEN_STUDENTS,
+  ...BASAIR_STUDENTS,
+};

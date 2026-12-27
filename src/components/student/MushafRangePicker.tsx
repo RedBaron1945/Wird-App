@@ -5,23 +5,24 @@
  * - بطاقتا البداية والنهاية تظهر قبل اكتمال الاختيار وتختفي تلقائيًا بعد الاختيار لتوسيع المصحف
  * - ورقة المصحف (15 سطرًا ثابتة أو وضع التكبير المنساب) وتذييل ثابت.
  */
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { CheckSquare, ChevronDown, ChevronRight, X } from 'lucide-react';
 import { useMushafRange } from '../../hooks/useMushafRange';
 import { MushafRangeCalculation, TOTAL_MUSHAF_PAGES } from '../../services/quranApi';
 import { VerseSelection, WirdCategoryKey, WirdVerseRange } from '../../types';
 import { formatArabicPagesPhrase, formatSingleVerseRange } from '../../utils/wirdFormat';
-import { MushafDisplayPopover, MushafLayoutMode } from './MushafDisplayPopover';
+import { MushafDisplayPopover, MushafTextAlign } from './MushafDisplayPopover';
 import { MushafJumpSheet } from './MushafJumpSheet';
 import { MushafPageView } from './MushafPageView';
 import { MushafRangeSummaryBar } from './MushafRangeSummaryBar';
-import { ComboboxOption } from './SearchableCombobox';
 
 // مفاتيح حفظ تفضيلات العرض في localStorage
-const LAYOUT_STORAGE_KEY = 'wird_mushaf_layout_mode_v1';
+const ALIGN_STORAGE_KEY = 'wird_mushaf_text_align_v2';
 const NIGHT_STORAGE_KEY = 'wird_mushaf_night_mode_v1';
-const MUSHAF_STEP_STORAGE_KEY = 'wird_mushaf_fit_step_v1';
-const FLOW_STEP_STORAGE_KEY = 'wird_mushaf_flow_step_v1';
+const FONT_STEP_STORAGE_KEY = 'wird_mushaf_font_step_v2';
+// حدود درجات حجم الخط
+const MIN_FONT_STEP = 0;
+const MAX_FONT_STEP = 4;
 
 interface MushafRangePickerProps {
   categoryKey: WirdCategoryKey;
@@ -49,14 +50,14 @@ function calculationToRange(calc: MushafRangeCalculation): WirdVerseRange {
 }
 
 // قراءة التفضيلات المحفوظة (طريقة العرض، الوضع الليلي، حجم الخط)
-function readStoredLayout(): MushafLayoutMode {
+function readStoredTextAlign(): MushafTextAlign {
   try {
-    const val = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
-    if (val === 'flow' || val === 'mushaf') return val;
+    const val = window.localStorage.getItem(ALIGN_STORAGE_KEY);
+    if (val === 'center' || val === 'right') return val;
   } catch {
     // تجاهل
   }
-  return 'mushaf';
+  return 'right';
 }
 
 function readStoredNight(): boolean {
@@ -102,13 +103,10 @@ export function MushafRangePicker({
 
   const [isJumpOpen, setIsJumpOpen] = useState(false);
   const [isDisplayOpen, setIsDisplayOpen] = useState(false);
-  const [layoutMode, setLayoutMode] = useState<MushafLayoutMode>(readStoredLayout);
+  const [textAlign, setTextAlign] = useState<MushafTextAlign>(readStoredTextAlign);
   const [nightMode, setNightMode] = useState<boolean>(readStoredNight);
-  const [mushafFontStep, setMushafFontStep] = useState<number>(() =>
-    readStoredNumber(MUSHAF_STEP_STORAGE_KEY, 1, 0, 2),
-  );
-  const [flowFontStep, setFlowFontStep] = useState<number>(() =>
-    readStoredNumber(FLOW_STEP_STORAGE_KEY, 2, 0, 5),
+  const [fontSizeStep, setFontSizeStep] = useState<number>(() =>
+    readStoredNumber(FONT_STEP_STORAGE_KEY, 1, MIN_FONT_STEP, MAX_FONT_STEP),
   );
 
   const singleInitialStart = hasMultipleInitialRanges
@@ -143,6 +141,8 @@ export function MushafRangePicker({
     selectAyahDropdown,
     jumpToVerse,
     selectWholePage,
+    selectWholeSurah,
+    selectingSurahId,
     clearStartVerse,
     clearEndVerse,
     resetSelection,
@@ -179,10 +179,10 @@ export function MushafRangePicker({
   };
 
   // تغيير إعدادات العرض وحفظها
-  const handleChangeLayoutMode = (next: MushafLayoutMode) => {
-    setLayoutMode(next);
+  const handleChangeTextAlign = (next: MushafTextAlign) => {
+    setTextAlign(next);
     try {
-      window.localStorage.setItem(LAYOUT_STORAGE_KEY, next);
+      window.localStorage.setItem(ALIGN_STORAGE_KEY, next);
     } catch {
       // تجاهل
     }
@@ -199,106 +199,28 @@ export function MushafRangePicker({
 
   // تصغير وتكبير الخط
   const handleDecreaseFont = () => {
-    if (layoutMode === 'mushaf') {
-      setMushafFontStep((prev) => {
-        const next = Math.max(0, prev - 1);
-        try {
-          window.localStorage.setItem(MUSHAF_STEP_STORAGE_KEY, String(next));
-        } catch {
-          // تجاهل
-        }
-        return next;
-      });
-    } else {
-      setFlowFontStep((prev) => {
-        const next = Math.max(0, prev - 1);
-        try {
-          window.localStorage.setItem(FLOW_STEP_STORAGE_KEY, String(next));
-        } catch {
-          // تجاهل
-        }
-        return next;
-      });
-    }
+    setFontSizeStep((prev) => {
+      const next = Math.max(MIN_FONT_STEP, prev - 1);
+      try {
+        window.localStorage.setItem(FONT_STEP_STORAGE_KEY, String(next));
+      } catch {
+        // تجاهل
+      }
+      return next;
+    });
   };
 
   const handleIncreaseFont = () => {
-    if (layoutMode === 'mushaf') {
-      if (mushafFontStep >= 2) {
-        // الترقية التلقائية إلى وضع «تكبير» المنساب عند تجاوز أقصى حجم لتخطيط المصحف
-        handleChangeLayoutMode('flow');
-        return;
+    setFontSizeStep((prev) => {
+      const next = Math.min(MAX_FONT_STEP, prev + 1);
+      try {
+        window.localStorage.setItem(FONT_STEP_STORAGE_KEY, String(next));
+      } catch {
+        // تجاهل
       }
-      setMushafFontStep((prev) => {
-        const next = Math.min(2, prev + 1);
-        try {
-          window.localStorage.setItem(MUSHAF_STEP_STORAGE_KEY, String(next));
-        } catch {
-          // تجاهل
-        }
-        return next;
-      });
-    } else {
-      setFlowFontStep((prev) => {
-        const next = Math.min(5, prev + 1);
-        try {
-          window.localStorage.setItem(FLOW_STEP_STORAGE_KEY, String(next));
-        } catch {
-          // تجاهل
-        }
-        return next;
-      });
-    }
-  };
-
-  const pageOptions = useMemo<ComboboxOption<number>[]>(
-    () =>
-      Array.from({ length: TOTAL_MUSHAF_PAGES }, (_, i) => {
-        const p = i + 1;
-        return {
-          value: p,
-          label: `الصفحة ${p}`,
-          displayLabel: `صفحة ${p}`,
-          exactMatchKeys: [String(p)],
-        };
-      }),
-    [],
-  );
-
-  const surahOptions = useMemo<ComboboxOption<number>[]>(() => {
-    if (chapters.length === 0) {
-      return [
-        {
-          value: 2,
-          label: '2. سورة البقرة',
-          displayLabel: 'البقرة',
-          exactMatchKeys: ['2', 'البقرة'],
-          searchKeywords: ['سورة البقرة', 'Al-Baqarah'],
-        },
-      ];
-    }
-    return chapters.map((ch) => ({
-      value: ch.id,
-      label: `${ch.id}. سورة ${ch.nameArabic}`,
-      displayLabel: ch.nameArabic,
-      secondaryLabel: `${ch.versesCount} آية`,
-      exactMatchKeys: [String(ch.id), ch.nameArabic],
-      searchKeywords: [`سورة ${ch.nameArabic}`, ch.nameSimple],
-    }));
-  }, [chapters]);
-
-  const ayahOptions = useMemo<ComboboxOption<number>[]>(() => {
-    const count = activeChapter?.versesCount ?? 7;
-    return Array.from({ length: count }, (_, i) => {
-      const num = i + 1;
-      return {
-        value: num,
-        label: `آية ${num}`,
-        displayLabel: `آية ${num}`,
-        exactMatchKeys: [String(num)],
-      };
+      return next;
     });
-  }, [activeChapter]);
+  };
 
   // إضافة مقدار آخر لنفس النوع (مثل مراجعة من سورتين متباعدتين)
   const handleAddAnotherRange = (calc: MushafRangeCalculation) => {
@@ -324,9 +246,6 @@ export function MushafRangePicker({
   const hasCompleteSelection = Boolean(orderedStart && orderedEnd);
   const canGoPrevious = currentPage > 1 && !loadingPage;
   const canGoNext = currentPage < TOTAL_MUSHAF_PAGES && !loadingPage;
-
-  const activeFontStep = layoutMode === 'mushaf' ? mushafFontStep : flowFontStep;
-  const activeMaxStep = layoutMode === 'mushaf' ? 3 : 5;
 
   return (
     <div
@@ -399,11 +318,11 @@ export function MushafRangePicker({
             <MushafDisplayPopover
               isOpen={isDisplayOpen}
               onClose={() => setIsDisplayOpen(false)}
-              layoutMode={layoutMode}
-              onChangeLayoutMode={handleChangeLayoutMode}
-              fontSizeStep={activeFontStep}
-              minStep={0}
-              maxStep={activeMaxStep}
+              textAlign={textAlign}
+              onChangeTextAlign={handleChangeTextAlign}
+              fontSizeStep={fontSizeStep}
+              minStep={MIN_FONT_STEP}
+              maxStep={MAX_FONT_STEP}
               onDecreaseFont={handleDecreaseFont}
               onIncreaseFont={handleIncreaseFont}
               nightMode={nightMode}
@@ -557,12 +476,14 @@ export function MushafRangePicker({
           orderedStart={orderedStart}
           orderedEnd={orderedEnd}
           scrollTarget={scrollTarget}
-          layoutMode={layoutMode}
-          fontSizeStep={layoutMode === 'mushaf' ? mushafFontStep : flowFontStep}
+          textAlign={textAlign}
+          fontSizeStep={fontSizeStep}
           nightMode={nightMode}
           canGoPrevious={canGoPrevious}
           canGoNext={canGoNext}
+          selectingSurahId={selectingSurahId}
           onTapVerse={selectVerseOnPage}
+          onSelectWholeSurah={selectWholeSurah}
           onSetVerseAsStart={setVerseAsStart}
           onSetVerseAsEnd={setVerseAsEnd}
           onSwipePreviousPage={goToPreviousPage}
@@ -583,13 +504,12 @@ export function MushafRangePicker({
         onConfirmAll={handleConfirmAll}
       />
 
-      {/* ورقة «انتقال ▾» الموحّدة لاختيار السورة والآية والصفحة */}
+      {/* نافذة «انتقال ▾» العلوية للانتقال السريع إلى السورة أو الآية أو الصفحة */}
       <MushafJumpSheet
         isOpen={isJumpOpen}
         nightMode={nightMode}
-        surahOptions={surahOptions}
-        ayahOptions={ayahOptions}
-        pageOptions={pageOptions}
+        chapters={chapters}
+        activeChapter={activeChapter}
         dropdownChapterId={dropdownChapterId}
         dropdownAyahNum={dropdownAyahNum}
         currentPage={currentPage}

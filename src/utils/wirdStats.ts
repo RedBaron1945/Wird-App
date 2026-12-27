@@ -1,23 +1,11 @@
 /**
- * دوال إحصائية نقية لحساب الصفحات ونسب الإنجاز اليومي وتجميعات الأسابيع والتقويم الشهري.
- */
-/**
- * دوال إحصائية نقية لحساب الصفحات ونسب الإنجاز اليومي وتجميعات الأسابيع والتقويم الشهري.
- */
-/**
  * دوال إحصائية نقية: حساب الصفحات، ونسب الإنجاز من الهدف اليومي، وتجميع الأسابيع،
  * وخلايا التقويم الشهري، وسلسلة الالتزام.
  * لا تتعامل مع React ولا Firebase: تأخذ بيانات وتُرجع نتائج، لذا يسهل فهمها واختبارها.
  */
 import { DailyWirdEntry, StudentProfile, StudentStats, StudentTarget } from '../types';
 import { isAllowedWirdDay, shiftDateISO } from './wirdDeadline';
-import {
-  formatArabicDateShort,
-  formatDateISO,
-  getRelativeDateISO,
-  getTodayISO,
-  parseISODate,
-} from './wirdFormat';
+import { formatArabicDateShort, formatDateISO, getTodayISO, parseISODate } from './wirdFormat';
 
 /** ملخص أسبوع واحد في «سجل أيامي»: أيامه ومجاميع صفحاته */
 export interface WeekHistoryGroup {
@@ -241,25 +229,59 @@ export function getMonthCalendarCells(year: number, monthIndex: number): Calenda
   return cells;
 }
 
-// يحسب سلسلة الالتزام المتواصلة عبر أيام التسجيل (الأحد إلى الأربعاء) مع تجاوز أيام الراحة تلقائيًا
-/**
- * نبدأ العدّ من أمس إن لم يسجّل الطالب اليوم بعد، حتى لا تنكسر السلسلة صباحًا.
- * أيام الراحة (الخميس إلى السبت) لا تكسر السلسلة، وتُحسب إن سجّل فيها. الحد الأعلى 60 يومًا.
- */
-function computeStreakDays(dateSet: Set<string>): number {
+export interface StreakCalculationResult {
+  streakDays: number;
+  /** هل وصلت السلسلة إلى أقدم تاريخ محمّل دون أن تنكسر؟ */
+  reachedLoadedEdge: boolean;
+}
+
+// يحسب سلسلة الالتزام المتواصلة عبر أيام التسجيل (الأحد إلى الأربعاء) دون حد 60 يومًا
+// يتوقف عند أول يوم تسجيل فائت أو عند أقدم تاريخ محمّل، ويُرجع هل وصل للحد المحمّل
+export function computeStreakDays(
+  dateSet: Set<string>,
+  loadedSinceDate?: string,
+  todayISO: string = getTodayISO(),
+): StreakCalculationResult {
+  if (dateSet.size === 0) {
+    return { streakDays: 0, reachedLoadedEdge: false };
+  }
+
+  let oldestEntryDate: string | null = null;
+  for (const d of dateSet) {
+    if (oldestEntryDate === null || d < oldestEntryDate) {
+      oldestEntryDate = d;
+    }
+  }
+
+  const earliestBound =
+    loadedSinceDate && oldestEntryDate
+      ? loadedSinceDate < oldestEntryDate
+        ? loadedSinceDate
+        : oldestEntryDate
+      : (loadedSinceDate ?? oldestEntryDate ?? todayISO);
+
   let streakDays = 0;
-  const today = getTodayISO();
-  const startOffset = !isAllowedWirdDay(today) || dateSet.has(today) ? 0 : 1;
-  for (let i = startOffset; i < 60; i++) {
-    const iso = getRelativeDateISO(i);
-    if (!isAllowedWirdDay(iso)) {
-      if (dateSet.has(iso)) streakDays++;
+  const startOffset = !isAllowedWirdDay(todayISO) || dateSet.has(todayISO) ? 0 : 1;
+  let cursor = shiftDateISO(todayISO, -startOffset);
+
+  // حلقة بلا حد 60 يومًا (حد أمان 10 سنوات فقط لمنع الحلقات اللانهائية)
+  for (let guard = 0; guard < 3660 && cursor >= earliestBound; guard++) {
+    if (!isAllowedWirdDay(cursor)) {
+      if (dateSet.has(cursor)) streakDays++;
+      cursor = shiftDateISO(cursor, -1);
       continue;
     }
-    if (!dateSet.has(iso)) break;
+    if (!dateSet.has(cursor)) {
+      return { streakDays, reachedLoadedEdge: false };
+    }
     streakDays++;
+    cursor = shiftDateISO(cursor, -1);
   }
-  return streakDays;
+
+  return {
+    streakDays,
+    reachedLoadedEdge: Boolean(loadedSinceDate && streakDays > 0),
+  };
 }
 
 // يحسب أطول سلسلة التزام متواصلة حققها الطالب عبر أيام التسجيل (مع تجاوز أيام الراحة)
@@ -293,6 +315,8 @@ export function computeStudentStats(
   student: StudentProfile,
   allEntries: DailyWirdEntry[],
   referenceDateISO: string = getTodayISO(),
+  loadedSinceDate?: string,
+  todayISO: string = getTodayISO(),
 ): StudentStats {
   const studentEntries = allEntries.filter((e) => e.studentId === student.id);
 
@@ -344,6 +368,8 @@ export function computeStudentStats(
   const reviewGoal = getTargetReviewTotal(student.target);
   const combinedGoal = hifzGoal + reviewGoal;
 
+  const streakResult = computeStreakDays(dateSet, loadedSinceDate, todayISO);
+
   return {
     studentId: student.id,
     hifzPages,
@@ -353,8 +379,9 @@ export function computeStudentStats(
     totalReviewPages,
     totalPages,
     daysLogged: dateSet.size,
-    streakDays: computeStreakDays(dateSet),
+    streakDays: streakResult.streakDays,
     bestStreakDays: computeBestStreakDays(dateSet),
+    streakReachedLoadedEdge: streakResult.reachedLoadedEdge,
     lastLoggedDate: sortedDates[0] ?? null,
     loggedOnSelectedDate: dateSet.has(referenceDateISO),
     selectedDayHifzPages,

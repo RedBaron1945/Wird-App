@@ -1,7 +1,6 @@
 /**
- * بطاقة السماح بالتسجيل المتأخر (متاحة للدعم الفني فقط):
- * تتيح فتح التسجيل المتأخر لطالب محدد لمدة محددة بالدقائق (مع فرض انتهاء الصلاحية على العميل والخادم)،
- * وعرض الاستثناءات النشطة حالياً مع الوقت المتبقي وإمكانية إلغائها.
+ * بطاقة السماح بالتسجيل المتأخر (للدعم الفني):
+ * تدعم اختيار الطالب بالبحث أثناء الكتابة وأزرار مدة سريعة (15/30/60/120/مخصص) وأرقام لاتينية.
  */
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Clock, KeyRound, ShieldCheck, X } from 'lucide-react';
@@ -22,7 +21,10 @@ import {
   getWeekClosingSummary,
   isAllowedWirdDay,
 } from '../../utils/wirdDeadline';
-import { formatArabicDateFull } from '../../utils/wirdFormat';
+import { SupportDatePicker } from './SupportDatePicker';
+import { SupportRowMenu } from './SupportRowMenu';
+import { SupportStudentCombobox } from './SupportStudentCombobox';
+import { formatDateFullLatin, toLatinDigits } from './supportUtils';
 
 interface SupportLateExceptionsCardProps {
   support: SupportProfile;
@@ -31,7 +33,7 @@ interface SupportLateExceptionsCardProps {
   onNotify: (message: string) => void;
 }
 
-const PRESET_MINUTES = [15, 30, 60, 120];
+const PRESET_MINUTES = [15, 30, 60, 120] as const;
 
 function formatRemainingMinutes(expiresAtMs: number | undefined, nowMs: number): string {
   if (typeof expiresAtMs !== 'number' || !Number.isFinite(expiresAtMs)) {
@@ -41,13 +43,15 @@ function formatRemainingMinutes(expiresAtMs: number | undefined, nowMs: number):
   if (diffMs <= 0) return 'منتهي';
   const totalMins = Math.ceil(diffMs / 60_000);
   if (totalMins <= 1) return 'أقل من دقيقة';
-  if (totalMins < 60) return `متبقٍ ${totalMins} دقيقة`;
+  if (totalMins < 60) return toLatinDigits(`متبقٍ ${totalMins} دقيقة`);
   const hours = Math.floor(totalMins / 60);
   const mins = totalMins % 60;
   if (mins === 0) {
-    return hours === 1 ? 'متبقٍ ساعة' : hours === 2 ? 'متبقٍ ساعتان' : `متبقٍ ${hours} ساعات`;
+    return toLatinDigits(
+      hours === 1 ? 'متبقٍ 1 ساعة' : hours === 2 ? 'متبقٍ ساعتان' : `متبقٍ ${hours} ساعات`,
+    );
   }
-  return `متبقٍ ${hours} س و${mins} د`;
+  return toLatinDigits(`متبقٍ ${hours} س و${mins} د`);
 }
 
 export function SupportLateExceptionsCard({
@@ -83,14 +87,14 @@ export function SupportLateExceptionsCard({
   const [singleDate, setSingleDate] = useState<string>(() =>
     getMostRecentAllowedWirdDate(weekSummary.todayISO),
   );
-  const [durationMinutes, setDurationMinutes] = useState<string>('30');
+  const [durationMode, setDurationMode] = useState<number | 'custom'>(30);
+  const [customMinutes, setCustomMinutes] = useState<string>('45');
   const [saving, setSaving] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
 
-  const effectiveStudentId = selectedStudentId || sortedStudents[0]?.id || '';
   const selectedStudent = useMemo(
-    () => sortedStudents.find((s) => s.id === effectiveStudentId),
-    [sortedStudents, effectiveStudentId],
+    () => sortedStudents.find((s) => s.id === selectedStudentId) || null,
+    [sortedStudents, selectedStudentId],
   );
 
   const activeExceptions = useMemo(
@@ -101,14 +105,18 @@ export function SupportLateExceptionsCard({
     [exceptions, nowMs],
   );
 
-  const parsedMinutes = Number(durationMinutes);
+  const parsedMinutes = durationMode === 'custom' ? Number(customMinutes) : durationMode;
   const isValidMinutes =
     Number.isFinite(parsedMinutes) && parsedMinutes >= 1 && parsedMinutes <= 10080;
+  const roundedMinutes = isValidMinutes ? Math.round(parsedMinutes) : 0;
   const isSingleDateAllowed = scopeMode === 'week' || isAllowedWirdDay(singleDate);
 
   const handleGrant = async (e: FormEvent) => {
     e.preventDefault();
-    if (!selectedStudent) return;
+    if (!selectedStudent) {
+      onNotify('يرجى اختيار الطالب أولًا.');
+      return;
+    }
     if (!isValidMinutes) {
       onNotify('يرجى إدخال مدة صحيحة بالدقائق (من 1 إلى 10080 دقيقة).');
       return;
@@ -126,13 +134,15 @@ export function SupportLateExceptionsCard({
         studentId: selectedStudent.id,
         studentName: selectedStudent.name,
         dates: datesToUnlock,
-        durationMinutes: Math.round(parsedMinutes),
+        durationMinutes: roundedMinutes,
         actorId: support.id,
         actorName: support.name,
       });
       if (ok) {
         onNotify(
-          `تم السماح بالتسجيل المتأخر للطالب «${selectedStudent.name}» لمدة ${Math.round(parsedMinutes)} دقيقة ✓`,
+          toLatinDigits(
+            `تم فتح التسجيل المتأخر للطالب «${selectedStudent.name}» لمدة ${roundedMinutes} دقيقة`,
+          ),
         );
       } else {
         onNotify('تعذر حفظ الاستثناء؛ تأكد من نشر قواعد أمان Firestore المحدّثة.');
@@ -154,7 +164,7 @@ export function SupportLateExceptionsCard({
       });
       if (ok) {
         onNotify(
-          `تم إلغاء استثناء الطالب «${ex.studentName || ex.studentId}» ليوم ${formatArabicDateFull(ex.date)}.`,
+          `تم إلغاء استثناء الطالب «${ex.studentName || ex.studentId}» ليوم ${formatDateFullLatin(ex.date)}.`,
         );
       } else {
         onNotify('تعذر إلغاء الاستثناء.');
@@ -169,11 +179,11 @@ export function SupportLateExceptionsCard({
       <div className="space-y-1">
         <div className="flex items-center gap-2">
           <KeyRound size={18} className="text-[#E65300]" />
-          <h2 className="font-display text-lg font-bold text-[#0D1117]">السماح بالتسجيل المتأخر</h2>
+          <h2 className="font-display text-lg font-bold text-[#0D1117]">التسجيل المتأخر</h2>
         </div>
         <p className="text-xs text-neutral-500">
-          متاح للدعم الفني فقط — يفتح التسجيل المتأخر للطالب لمدة محددة بالدقائق ثم يُغلق تلقائياً مع
-          توثيق العملية في سجل التدقيق.
+          يفتح التسجيل المتأخر لطالب محدد لمدة مؤقتة ثم يُغلق تلقائيًا مع توثيق العملية في سجل
+          العمليات.
         </p>
       </div>
 
@@ -182,29 +192,23 @@ export function SupportLateExceptionsCard({
       ) : (
         <form onSubmit={handleGrant} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 items-end">
-            <div className="sm:col-span-5 space-y-1.5">
+            <div className="sm:col-span-6 space-y-1.5">
               <label
                 htmlFor="late-ex-student"
                 className="block text-xs font-semibold text-neutral-700"
               >
                 الطالب
               </label>
-              <select
+              <SupportStudentCombobox
                 id="late-ex-student"
-                value={effectiveStudentId}
-                onChange={(e) => setSelectedStudentId(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-neutral-200 bg-white text-sm font-medium text-[#0D1117] focus:border-[#E65300] cursor-pointer"
-              >
-                {sortedStudents.map((stu) => (
-                  <option key={stu.id} value={stu.id}>
-                    {stu.name}
-                    {stu.circle ? ` — ${stu.circle}` : ''}
-                  </option>
-                ))}
-              </select>
+                students={sortedStudents}
+                value={selectedStudentId}
+                onChange={setSelectedStudentId}
+                placeholder="اكتب اسم الطالب للبحث..."
+              />
             </div>
 
-            <div className="sm:col-span-4 space-y-1.5">
+            <div className="sm:col-span-6 space-y-1.5">
               <label
                 htmlFor="late-ex-scope"
                 className="block text-xs font-semibold text-neutral-700"
@@ -215,55 +219,29 @@ export function SupportLateExceptionsCard({
                 id="late-ex-scope"
                 value={scopeMode}
                 onChange={(e) => setScopeMode(e.target.value === 'single' ? 'single' : 'week')}
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-neutral-200 bg-white text-sm font-medium text-[#0D1117] focus:border-[#E65300] cursor-pointer"
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-neutral-200 bg-white text-sm font-medium text-[#0D1117] outline-none focus:border-[#E65300] cursor-pointer"
               >
                 <option value="week">أيام الأسبوع الحالي (الأحد–الأربعاء)</option>
                 <option value="single">يوم تسجيل محدد</option>
               </select>
             </div>
-
-            <div className="sm:col-span-3 space-y-1.5">
-              <label
-                htmlFor="late-ex-minutes"
-                className="block text-xs font-semibold text-neutral-700"
-              >
-                المدة (بالدقائق)
-              </label>
-              <div className="relative">
-                <input
-                  id="late-ex-minutes"
-                  type="number"
-                  min={1}
-                  max={10080}
-                  step={1}
-                  required
-                  value={durationMinutes}
-                  onChange={(e) => setDurationMinutes(e.target.value)}
-                  className="w-full min-h-[44px] pr-3.5 pl-14 rounded-xl border border-neutral-200 bg-white text-sm font-semibold text-[#0D1117] tabular-nums focus:border-[#E65300]"
-                />
-                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs font-medium text-neutral-400 pointer-events-none">
-                  دقيقة
-                </span>
-              </div>
-            </div>
           </div>
 
           {scopeMode === 'single' && (
             <div className="space-y-1.5 max-w-xs">
-              <label
-                htmlFor="late-ex-date"
-                className="block text-xs font-semibold text-neutral-700"
-              >
+              <span className="block text-xs font-semibold text-neutral-700">
                 تاريخ اليوم المراد فتحه
-              </label>
-              <input
-                id="late-ex-date"
-                type="date"
+              </span>
+              <SupportDatePicker
                 value={singleDate}
-                max={weekSummary.todayISO}
-                onChange={(e) => setSingleDate(e.target.value)}
-                required
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-neutral-200 bg-white text-sm font-medium text-[#0D1117] focus:border-[#E65300]"
+                onChange={(d) =>
+                  setSingleDate(d || getMostRecentAllowedWirdDate(weekSummary.todayISO))
+                }
+                maxDateISO={weekSummary.todayISO}
+                onlyAllowedWirdDays
+                allowClear={false}
+                ariaLabel="تاريخ اليوم المراد فتحه"
+                className="w-full"
               />
               {!isSingleDateAllowed && (
                 <p className="text-[11px] font-semibold text-red-600">
@@ -273,49 +251,89 @@ export function SupportLateExceptionsCard({
             </div>
           )}
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-neutral-500 ml-1">مدد سريعة:</span>
+          <div className="space-y-2.5">
+            <span className="block text-xs font-semibold text-neutral-700">مدة الفتح</span>
+            <div className="flex flex-wrap items-center gap-2">
               {PRESET_MINUTES.map((mins) => {
-                const active = Number(durationMinutes) === mins;
+                const active = durationMode === mins;
                 return (
                   <button
                     key={mins}
                     type="button"
-                    onClick={() => setDurationMinutes(String(mins))}
-                    className={`min-h-[32px] px-2.5 rounded-lg text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
+                    onClick={() => setDurationMode(mins)}
+                    className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#FFF3EC] text-[#E65300] border border-[#E65300]/40'
-                        : 'bg-[#F7F8FA] text-neutral-600 border border-neutral-200 hover:border-neutral-300'
+                        ? 'bg-[#E65300] text-white'
+                        : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-50'
                     }`}
                   >
-                    {mins} دقيقة
+                    {toLatinDigits(`${mins} دقيقة`)}
                   </button>
                 );
               })}
-            </div>
 
+              <button
+                type="button"
+                onClick={() => setDurationMode('custom')}
+                className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                  durationMode === 'custom'
+                    ? 'bg-[#E65300] text-white'
+                    : 'bg-white text-neutral-700 border border-neutral-200 hover:bg-neutral-50'
+                }`}
+              >
+                مخصص
+              </button>
+
+              {durationMode === 'custom' && (
+                <div className="relative w-32">
+                  <input
+                    type="number"
+                    lang="en"
+                    dir="ltr"
+                    min={1}
+                    max={10080}
+                    step={1}
+                    required
+                    aria-label="المدة المخصصة بالدقائق"
+                    value={customMinutes}
+                    onChange={(e) => setCustomMinutes(e.target.value)}
+                    className="w-full min-h-[38px] pr-3 pl-12 rounded-xl border border-[#E65300] bg-white text-xs font-semibold text-[#0D1117] text-left tabular-nums outline-none"
+                  />
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[11px] font-medium text-neutral-400 pointer-events-none">
+                    دقيقة
+                  </span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex justify-end pt-1">
             <button
               type="submit"
-              disabled={saving || !isValidMinutes || !isSingleDateAllowed}
-              className="min-h-[44px] px-5 rounded-xl bg-[#E65300] hover:bg-[#CC4900] disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              disabled={saving || !selectedStudent || !isValidMinutes || !isSingleDateAllowed}
+              className="min-h-[44px] px-5 rounded-xl bg-[#E65300] hover:bg-[#CC4900] disabled:opacity-45 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap tabular-nums"
             >
               <KeyRound size={15} />
-              <span>{saving ? 'جارٍ التفعيل...' : 'السماح بالتسجيل المتأخر'}</span>
+              <span>
+                {saving
+                  ? 'جارٍ التفعيل...'
+                  : isValidMinutes
+                    ? toLatinDigits(`فتح التسجيل لمدة ${roundedMinutes} دقيقة`)
+                    : 'فتح التسجيل المتأخر'}
+              </span>
             </button>
           </div>
         </form>
       )}
 
-      {/* قائمة الاستثناءات النشطة حالياً */}
-      <div className="pt-2 border-t border-neutral-100 space-y-2.5">
+      <div className="pt-3 border-t border-neutral-100 space-y-2.5">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-bold text-neutral-700 inline-flex items-center gap-1.5">
-            <ShieldCheck size={14} className="text-emerald-700" />
+            <ShieldCheck size={14} className="text-[#E65300]" />
             <span>الاستثناءات النشطة حالياً</span>
           </h3>
-          <span className="text-[11px] font-semibold text-neutral-400 tabular-nums">
-            {activeExceptions.length}
+          <span className="text-xs font-semibold text-neutral-400 tabular-nums">
+            {toLatinDigits(activeExceptions.length)}
           </span>
         </div>
 
@@ -338,26 +356,30 @@ export function SupportLateExceptionsCard({
                       {ex.studentName || ex.studentId}
                     </div>
                     <div className="text-[11px] text-neutral-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
-                      <span>{formatArabicDateFull(ex.date)}</span>
+                      <span>{formatDateFullLatin(ex.date)}</span>
                       <span className="text-neutral-300" aria-hidden="true">
                         ·
                       </span>
-                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+                      <span className="inline-flex items-center gap-1 font-semibold text-[#E65300]">
                         <Clock size={11} />
                         <span>{remainingText}</span>
                       </span>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={isRevoking}
-                    onClick={() => handleRevoke(ex)}
-                    className="min-h-[32px] px-2.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 disabled:opacity-60 text-[11px] font-semibold text-red-700 inline-flex items-center gap-1 shrink-0 transition-colors cursor-pointer"
-                  >
-                    <X size={13} />
-                    <span>{isRevoking ? 'جارٍ الإلغاء...' : 'إلغاء'}</span>
-                  </button>
+                  <SupportRowMenu
+                    ariaLabel={`خيارات استثناء ${ex.studentName || ex.studentId}`}
+                    items={[
+                      {
+                        id: 'revoke',
+                        label: isRevoking ? 'جارٍ الإلغاء...' : 'إلغاء الاستثناء',
+                        icon: <X size={14} />,
+                        tone: 'danger',
+                        disabled: isRevoking,
+                        onClick: () => void handleRevoke(ex),
+                      },
+                    ]}
+                  />
                 </div>
               );
             })}
