@@ -1,30 +1,37 @@
 /**
- * شريط التنقل السفلي الثابت لشاشة الهاتف في واجهة المشرف (الترتيب، لم يسجلوا مع عدّاد، الطالب، الأهداف).
+ * شريط التنقل السفلي الثابت لشاشة الهاتف في واجهة المشرف (الترتيب، لم يسجلوا، الطالب، الأهداف).
+ * لا يعرض شارة على «لم يسجلوا» إلا عند الحاجة لإجراء، بلون عنبري أو أحمر بحسب الخطورة.
  */
 import { Target, Trophy, User, UserX } from 'lucide-react';
 
 // تبويبات لوحة المشرف: الترتيب، المتأخرون، الاستعلام، الأهداف
 export type SupervisorTab = 'ranking' | 'missing' | 'inquiry' | 'targets';
+export type MissingBadgeSeverity = 'none' | 'warning' | 'danger';
 
 interface SupervisorMobileNavProps {
   activeTab: SupervisorTab;
-  missingCount: number;
+  missingBadgeCount: number;
+  missingBadgeSeverity: MissingBadgeSeverity;
   onSelectTab: (tab: SupervisorTab) => void;
 }
 
 // شريط التنقل السفلي للمشرف على الجوال
 export function SupervisorMobileNav({
   activeTab,
-  missingCount,
+  missingBadgeCount,
+  missingBadgeSeverity,
   onSelectTab,
 }: SupervisorMobileNavProps) {
+  const showMissingBadge = missingBadgeSeverity !== 'none' && missingBadgeCount > 0;
+
   const tabs = [
     { id: 'ranking' as const, label: 'الترتيب', icon: Trophy },
     {
       id: 'missing' as const,
       label: 'لم يسجلوا',
       icon: UserX,
-      count: missingCount,
+      badgeCount: showMissingBadge ? missingBadgeCount : 0,
+      badgeSeverity: missingBadgeSeverity,
     },
     { id: 'inquiry' as const, label: 'الطالب', icon: User },
     { id: 'targets' as const, label: 'الأهداف', icon: Target },
@@ -50,12 +57,14 @@ export function SupervisorMobileNav({
             >
               <span className="relative">
                 <Icon size={20} />
-                {tab.count !== undefined && tab.count > 0 && (
+                {tab.badgeCount !== undefined && tab.badgeCount > 0 && (
                   <span
                     aria-hidden="true"
-                    className="absolute -top-1.5 -left-2.5 min-w-[17px] h-[17px] px-1 rounded-full bg-[#E65300] text-white text-[10px] font-bold tabular-nums flex items-center justify-center leading-none"
+                    className={`absolute -top-1.5 -left-2.5 min-w-[17px] h-[17px] px-1 rounded-full text-white text-[10px] font-bold tabular-nums flex items-center justify-center leading-none ${
+                      tab.badgeSeverity === 'danger' ? 'bg-red-600' : 'bg-amber-600'
+                    }`}
                   >
-                    {tab.count}
+                    {tab.badgeCount}
                   </span>
                 )}
               </span>

@@ -83,12 +83,45 @@ export function evaluateDailyScoresOutOf5(
   return { hifzScore, reviewScore };
 }
 
+interface EvaluatedStudentBlock {
+  student: StudentProfile;
+  totalWeeklyScore: number;
+  weekTotalPages: number;
+  isZeroWeek: boolean;
+  block: string;
+}
+
+function sortEvaluatedBlocks(items: EvaluatedStudentBlock[]): EvaluatedStudentBlock[] {
+  return [...items].sort((a, b) => {
+    if (b.totalWeeklyScore !== a.totalWeeklyScore) {
+      return b.totalWeeklyScore - a.totalWeeklyScore;
+    }
+    if (a.isZeroWeek !== b.isZeroWeek) {
+      return a.isZeroWeek ? 1 : -1;
+    }
+    if (b.weekTotalPages !== a.weekTotalPages) {
+      return b.weekTotalPages - a.weekTotalPages;
+    }
+    return a.student.name.localeCompare(b.student.name, 'ar');
+  });
+}
+
 export function buildWeeklySummaryReport(params: {
   students: StudentProfile[];
   entries: DailyWirdEntry[];
   weekSundayISO: string;
+  groupBySubSupervisor?: boolean;
+  subSupervisorOrder?: readonly string[];
+  sectionTitle?: string;
 }): string {
-  const { students, entries, weekSundayISO } = params;
+  const {
+    students,
+    entries,
+    weekSundayISO,
+    groupBySubSupervisor = false,
+    subSupervisorOrder = [],
+    sectionTitle,
+  } = params;
   const weekDates = getWeekAllowedDates(weekSundayISO); // [الأحد، الإثنين، الثلاثاء، الأربعاء]
 
   // فهرسة إدخالات الأسبوع فقط للوصول السريع
@@ -100,7 +133,7 @@ export function buildWeeklySummaryReport(params: {
     }
   }
 
-  const evaluated = students
+  const evaluated: EvaluatedStudentBlock[] = students
     .filter((s) => !s.disabled)
     .map((student) => {
       let weekHifz = 0;
@@ -150,18 +183,51 @@ export function buildWeeklySummaryReport(params: {
       };
     });
 
-  evaluated.sort((a, b) => {
-    if (b.totalWeeklyScore !== a.totalWeeklyScore) {
-      return b.totalWeeklyScore - a.totalWeeklyScore;
-    }
-    if (a.isZeroWeek !== b.isZeroWeek) {
-      return a.isZeroWeek ? 1 : -1;
-    }
-    if (b.weekTotalPages !== a.weekTotalPages) {
-      return b.weekTotalPages - a.weekTotalPages;
-    }
-    return a.student.name.localeCompare(b.student.name, 'ar');
-  });
+  if (groupBySubSupervisor) {
+    const groupsMap = new Map<string, EvaluatedStudentBlock[]>();
+    const unassigned: EvaluatedStudentBlock[] = [];
 
-  return evaluated.map((item) => item.block).join('\n\n');
+    for (const item of evaluated) {
+      const supName = (item.student.subSupervisor || '').trim();
+      if (!supName) {
+        unassigned.push(item);
+      } else {
+        const existing = groupsMap.get(supName);
+        if (existing) existing.push(item);
+        else groupsMap.set(supName, [item]);
+      }
+    }
+
+    const orderedNames: string[] = [];
+    for (const name of subSupervisorOrder) {
+      if (groupsMap.has(name)) orderedNames.push(name);
+    }
+    const extraNames = Array.from(groupsMap.keys())
+      .filter((name) => !orderedNames.includes(name))
+      .sort((a, b) => a.localeCompare(b, 'ar'));
+    orderedNames.push(...extraNames);
+
+    const sections: string[] = [];
+    for (const name of orderedNames) {
+      const items = sortEvaluatedBlocks(groupsMap.get(name) ?? []);
+      if (items.length === 0) continue;
+      sections.push(`*المشرف: ${name}*\n\n${items.map((item) => item.block).join('\n\n')}`);
+    }
+
+    if (unassigned.length > 0) {
+      const sortedUnassigned = sortEvaluatedBlocks(unassigned);
+      sections.push(
+        `*غير مرتبطين بمشرف*\n\n${sortedUnassigned.map((item) => item.block).join('\n\n')}`,
+      );
+    }
+
+    return sections.join('\n\n──────────\n\n');
+  }
+
+  const sorted = sortEvaluatedBlocks(evaluated);
+  const body = sorted.map((item) => item.block).join('\n\n');
+  if (sectionTitle && body) {
+    return `*${sectionTitle}*\n\n${body}`;
+  }
+  return body;
 }

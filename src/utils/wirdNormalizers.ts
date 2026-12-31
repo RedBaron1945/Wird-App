@@ -6,12 +6,10 @@ import {
   DEFAULT_STUDENT_TARGET,
   LINKED_STUDENTS,
   LINKED_SUPERVISORS,
+  TAKWEEN_NASEEM_CIRCLE,
   UNIFIED_TARGET_POLICY_VERSION,
 } from '../data/linkedAccounts';
-/**
- * دوال تطبيع نقية لتحويل مستندات Firestore الخام إلى نماذج بيانات موحّدة للتطبيق.
- * تضمن تعبئة القيم الافتراضية الآمنة عند غياب أي حقل في قاعدة البيانات.
- */
+import { getDefaultSubSupervisorForStudent } from '../data/subSupervisors';
 import {
   CircleRecord,
   DailyWirdEntry,
@@ -59,6 +57,19 @@ export function normalizeStudentDoc(
     ...(streakUpdatedAt !== undefined ? { streakUpdatedAt } : {}),
   };
 
+  const resolvedCircle =
+    typeof data.circle === 'string' ? data.circle.trim() : (linked?.circle ?? '');
+
+  // قراءة المشرف الفرعي من Firestore إن وُجد (ولو كان نصًا فارغًا لفك الربط صراحةً)، وإلا تطبيق التوزيع الافتراضي لحلقة تكوين النسيم
+  const hasExplicitSubSupervisor = typeof data.subSupervisor === 'string';
+  const resolvedSubSupervisor = hasExplicitSubSupervisor
+    ? (data.subSupervisor as string).trim()
+    : resolvedCircle === TAKWEEN_NASEEM_CIRCLE
+      ? getDefaultSubSupervisorForStudent(id, resolvedName)
+      : undefined;
+  const subSupervisorField =
+    resolvedSubSupervisor !== undefined ? { subSupervisor: resolvedSubSupervisor } : {};
+
   // تطبيق الأهداف الموحّدة فورًا للطلاب الذين لم تُحدَّث مستنداتهم بعد لإصدار السياسة الموحّدة
   if (policyVersion !== UNIFIED_TARGET_POLICY_VERSION) {
     return {
@@ -66,11 +77,12 @@ export function normalizeStudentDoc(
       name: resolvedName,
       email:
         typeof data.email === 'string' ? data.email.trim() : fallbackEmail || linked?.email || '',
-      circle: typeof data.circle === 'string' ? data.circle.trim() : (linked?.circle ?? ''),
+      circle: resolvedCircle,
       disabled: Boolean(data.disabled),
       lastLoginAt: pickNonEmptyString(data.lastLoginAt),
       target: { ...DEFAULT_STUDENT_TARGET },
       targetPolicyVersion: UNIFIED_TARGET_POLICY_VERSION,
+      ...subSupervisorField,
       ...streakFields,
     };
   }
@@ -163,11 +175,12 @@ export function normalizeStudentDoc(
     name: resolvedName,
     email:
       typeof data.email === 'string' ? data.email.trim() : fallbackEmail || linked?.email || '',
-    circle: typeof data.circle === 'string' ? data.circle.trim() : (linked?.circle ?? ''),
+    circle: resolvedCircle,
     disabled: Boolean(data.disabled),
     lastLoginAt: pickNonEmptyString(data.lastLoginAt),
     target: effectiveTarget,
     targetPolicyVersion: policyVersion,
+    ...subSupervisorField,
     ...streakFields,
   };
 }

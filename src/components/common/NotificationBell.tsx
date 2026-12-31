@@ -207,11 +207,7 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
         }
         aria-expanded={open}
         aria-haspopup="dialog"
-        className={`relative min-w-[40px] min-h-[40px] px-2.5 rounded-xl border flex items-center justify-center transition-colors cursor-pointer ${
-          needsDeviceLink
-            ? 'border-amber-300 bg-amber-50/80 hover:bg-amber-100/80 text-amber-900'
-            : 'border-neutral-200 hover:bg-neutral-50 text-neutral-700 hover:text-[#0D1117]'
-        }`}
+        className="relative min-w-[40px] min-h-[40px] px-2.5 rounded-xl border border-neutral-200 hover:bg-neutral-50 text-neutral-700 hover:text-[#0D1117] flex items-center justify-center transition-colors cursor-pointer"
       >
         {isWpnActive && fcmTokenSaved ? <BellRing size={17} /> : <Bell size={17} />}
         {unreadCount > 0 ? (
@@ -221,7 +217,7 @@ export function NotificationBell({ recipients }: NotificationBellProps = {}) {
         ) : showDeviceAlertOnBell ? (
           <span
             aria-hidden="true"
-            className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold flex items-center justify-center"
+            className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#E65300] text-white text-[10px] font-bold flex items-center justify-center"
           >
             !
           </span>

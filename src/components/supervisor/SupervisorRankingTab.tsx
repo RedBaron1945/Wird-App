@@ -1,10 +1,8 @@
 /**
- * تبويب الترتيب بمبدّل فترة (اليوم · الأسبوع · الكل) يحكم كل الأعمدة،
- * وترتيب حسب (الإجمالي · الحفظ · المراجعة · نسبة الهدف)، ومعالجة التعادل (2=) والحالة الفارغة.
+ * تبويب الترتيب بمبدّل فترة (اليوم · الأسبوع · الكل) وقائمة منسدلة «الترتيب حسب»
+ * (الإجمالي · الحفظ · المراجعة · نسبة الهدف)، مع صفوف قابلة للنقر بالكامل وشارات ترتيب متسقة.
  */
-import { useEffect, useRef, useState } from 'react';
-import { Inbox, MoreVertical, Target, User } from 'lucide-react';
-import { StudentProfile } from '../../types';
+import { ArrowUpDown, ChevronDown, ChevronLeft, Inbox } from 'lucide-react';
 import { formatPagesOneDecimal } from '../../utils/wirdFormat';
 import {
   getPeriodMetrics,
@@ -13,7 +11,7 @@ import {
   SupervisorPeriod,
 } from '../../utils/supervisorStats';
 import { getAchievementTone, PercentValue } from '../common/PercentValue';
-import { getRankBadgeClasses, SupervisorRankingMobileList } from './SupervisorRankingMobileList';
+import { RankBadge, SupervisorRankingMobileList } from './SupervisorRankingMobileList';
 
 export type { SortMetric, SupervisorPeriod };
 
@@ -26,7 +24,6 @@ interface SupervisorRankingTabProps {
   onChangePeriod: (period: SupervisorPeriod) => void;
   onChangeSortMetric: (metric: SortMetric) => void;
   onOpenSchedule: (studentId: string) => void;
-  onEditTarget: (student: StudentProfile) => void;
 }
 
 const PERIOD_OPTIONS: { key: SupervisorPeriod; label: string }[] = [
@@ -52,22 +49,7 @@ export function SupervisorRankingTab({
   onChangePeriod,
   onChangeSortMetric,
   onOpenSchedule,
-  onEditTarget,
 }: SupervisorRankingTabProps) {
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
-  const desktopMenuRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!openMenuId) return;
-    const handlePointerDown = (event: MouseEvent) => {
-      if (desktopMenuRef.current && !desktopMenuRef.current.contains(event.target as Node)) {
-        setOpenMenuId(null);
-      }
-    };
-    document.addEventListener('mousedown', handlePointerDown);
-    return () => document.removeEventListener('mousedown', handlePointerDown);
-  }, [openMenuId]);
-
   const isAllZero = loggedInPeriodCount === 0;
 
   return (
@@ -78,52 +60,61 @@ export function SupervisorRankingTab({
             <h2 className="font-display text-base sm:text-lg font-bold text-[#0D1117]">
               ترتيب الطلاب
             </h2>
-            <p className="text-xs text-neutral-500 mt-0.5">اضغط على أي طالب لعرض تفاصيل إنجازه</p>
+            <p className="text-xs text-neutral-500 mt-0.5">
+              اضغط على أي طالب لعرض تفاصيله وتعديل هدفه
+            </p>
           </div>
 
-          {/* مبدّل الفترة: اليوم · الأسبوع · الكل */}
-          <div
-            role="tablist"
-            aria-label="الفترة الزمنية"
-            className="inline-flex items-center gap-1 p-1 bg-[#F7F8FA] border border-neutral-200 rounded-xl self-start sm:self-auto"
-          >
-            {PERIOD_OPTIONS.map((opt) => (
-              <button
-                key={opt.key}
-                type="button"
-                role="tab"
-                aria-selected={period === opt.key}
-                onClick={() => onChangePeriod(opt.key)}
-                className={`min-h-[34px] px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                  period === opt.key
-                    ? 'bg-[#E65300] text-white'
-                    : 'text-neutral-600 hover:text-[#0D1117]'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* مبدّل الفترة: اليوم · الأسبوع · الكل (بلون المختار الموحّد #E65300) */}
+            <div
+              role="tablist"
+              aria-label="الفترة الزمنية"
+              className="inline-flex items-center gap-1 p-1 bg-[#F7F8FA] border border-neutral-200 rounded-xl"
+            >
+              {PERIOD_OPTIONS.map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={period === opt.key}
+                  onClick={() => onChangePeriod(opt.key)}
+                  className={`min-h-[34px] px-3.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    period === opt.key
+                      ? 'bg-[#E65300] text-white'
+                      : 'text-neutral-600 hover:text-[#0D1117]'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
 
-        {/* تبويبات داخلية مسمّاة «ترتيب حسب» */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-xs font-medium text-neutral-500 shrink-0">ترتيب حسب:</span>
-          <div className="flex items-center gap-1 flex-wrap">
-            {SORT_OPTIONS.map((opt) => (
-              <button
-                key={opt.key}
-                type="button"
-                onClick={() => onChangeSortMetric(opt.key)}
-                className={`min-h-[32px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap border ${
-                  sortMetric === opt.key
-                    ? 'bg-[#0D1117] text-white border-[#0D1117]'
-                    : 'bg-white text-neutral-600 border-neutral-200 hover:border-neutral-300 hover:text-[#0D1117]'
-                }`}
+            {/* قائمة منسدلة «الترتيب حسب» */}
+            <div className="relative">
+              <ArrowUpDown
+                size={13}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 pointer-events-none"
+                aria-hidden="true"
+              />
+              <select
+                aria-label="الترتيب حسب"
+                value={sortMetric}
+                onChange={(e) => onChangeSortMetric(e.target.value as SortMetric)}
+                className="min-h-[42px] pr-8 pl-8 rounded-xl bg-[#F7F8FA] border border-neutral-200 text-xs font-semibold text-[#0D1117] focus:bg-white focus:border-[#E65300] appearance-none cursor-pointer transition-colors"
               >
-                {opt.label}
-              </button>
-            ))}
+                {SORT_OPTIONS.map((opt) => (
+                  <option key={opt.key} value={opt.key}>
+                    الترتيب حسب: {opt.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                size={14}
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500 pointer-events-none"
+                aria-hidden="true"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -148,7 +139,7 @@ export function SupervisorRankingTab({
                 <button
                   type="button"
                   onClick={() => onChangePeriod('week')}
-                  className="min-h-[38px] px-4 rounded-xl bg-[#FFF3EC] text-[#E65300] text-xs font-bold hover:bg-[#FFE4D4] transition-colors cursor-pointer"
+                  className="min-h-[38px] px-4 rounded-xl bg-[#E65300] text-white text-xs font-bold hover:bg-[#CC4900] transition-colors cursor-pointer"
                 >
                   عرض هذا الأسبوع
                 </button>
@@ -156,7 +147,7 @@ export function SupervisorRankingTab({
               <button
                 type="button"
                 onClick={() => onChangePeriod('all')}
-                className="min-h-[38px] px-4 rounded-xl border border-neutral-200 bg-white text-[#0D1117] text-xs font-semibold hover:border-[#0D1117] transition-colors cursor-pointer"
+                className="min-h-[38px] px-4 rounded-xl border border-neutral-200 bg-white text-[#0D1117] text-xs font-semibold hover:border-[#E65300] transition-colors cursor-pointer"
               >
                 عرض الكل
               </button>
@@ -165,8 +156,8 @@ export function SupervisorRankingTab({
         </div>
       ) : (
         <>
-          {/* جدول سطح المكتب بدون تمرير داخلي */}
-          <div ref={desktopMenuRef} className="hidden md:block">
+          {/* جدول سطح المكتب بدون تمرير داخلي — الصف كله قابل للنقر */}
+          <div className="hidden md:block">
             <table className="w-full text-right border-collapse table-auto">
               <thead>
                 <tr className="border-b border-neutral-200 bg-[#F7F8FA] text-xs font-semibold text-neutral-600">
@@ -180,16 +171,13 @@ export function SupervisorRankingTab({
                     {period === 'day' ? 'اليوم' : period === 'week' ? 'الأسبوع' : 'الكل'})
                   </th>
                   <th className="py-3 px-3">إنجاز الأسبوع</th>
-                  <th className="py-3 px-3 w-12 text-left">
-                    <span className="sr-only">خيارات</span>
-                  </th>
+                  <th className="py-3 px-3 w-10" aria-hidden="true" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100 text-sm">
                 {rankedStudents.map((row) => {
                   const m = getPeriodMetrics(row, period);
                   const tone = getAchievementTone(m.goalPercent);
-                  const isMenuOpen = openMenuId === row.student.id;
 
                   return (
                     <tr
@@ -206,14 +194,7 @@ export function SupervisorRankingTab({
                       className="hover:bg-[#F7F8FA]/90 transition-colors cursor-pointer"
                     >
                       <td className="py-3.5 px-4">
-                        <span
-                          className={`inline-flex items-center justify-center w-8 h-8 rounded-xl text-xs font-bold tabular-nums ${getRankBadgeClasses(
-                            row,
-                            hasDifferentiation,
-                          )}`}
-                        >
-                          {row.rankLabel}
-                        </span>
+                        <RankBadge row={row} hasDifferentiation={hasDifferentiation} />
                       </td>
 
                       <td className="py-3.5 px-3 font-semibold text-[#0D1117]">
@@ -256,7 +237,13 @@ export function SupervisorRankingTab({
                           </div>
                           <PercentValue
                             value={m.goalPercent}
-                            className={`text-xs font-bold w-10 text-left ${tone.text}`}
+                            className={`text-xs font-bold w-10 text-left ${
+                              m.goalPercent <= 0
+                                ? 'text-neutral-400'
+                                : m.goalPercent >= 100
+                                  ? 'text-emerald-700'
+                                  : 'text-neutral-700'
+                            }`}
                           />
                         </div>
                       </td>
@@ -277,50 +264,12 @@ export function SupervisorRankingTab({
                         )}
                       </td>
 
-                      <td className="py-3.5 px-3 text-left" onClick={(e) => e.stopPropagation()}>
-                        <div className="relative inline-block">
-                          <button
-                            type="button"
-                            aria-label={`خيارات ${row.student.name}`}
-                            aria-expanded={isMenuOpen}
-                            onClick={() => setOpenMenuId(isMenuOpen ? null : row.student.id)}
-                            className="w-8 h-8 rounded-lg text-neutral-400 hover:text-[#0D1117] hover:bg-neutral-100 flex items-center justify-center cursor-pointer"
-                          >
-                            <MoreVertical size={16} />
-                          </button>
-
-                          {isMenuOpen && (
-                            <div
-                              role="menu"
-                              className="absolute left-0 top-full mt-1 w-40 rounded-xl bg-white border border-neutral-200 shadow-lg p-1 z-30"
-                            >
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setOpenMenuId(null);
-                                  onOpenSchedule(row.student.id);
-                                }}
-                                className="w-full min-h-[36px] px-2.5 rounded-lg text-right text-xs font-semibold text-[#0D1117] hover:bg-[#F7F8FA] flex items-center gap-2 cursor-pointer"
-                              >
-                                <User size={14} className="text-neutral-500" />
-                                <span>تفاصيل الطالب</span>
-                              </button>
-                              <button
-                                type="button"
-                                role="menuitem"
-                                onClick={() => {
-                                  setOpenMenuId(null);
-                                  onEditTarget(row.student);
-                                }}
-                                className="w-full min-h-[36px] px-2.5 rounded-lg text-right text-xs font-semibold text-[#E65300] hover:bg-[#FFF3EC] flex items-center gap-2 cursor-pointer"
-                              >
-                                <Target size={14} />
-                                <span>تعديل الهدف</span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
+                      <td className="py-3.5 px-3 text-left">
+                        <ChevronLeft
+                          size={16}
+                          className="text-neutral-300 inline-block"
+                          aria-hidden="true"
+                        />
                       </td>
                     </tr>
                   );
@@ -334,7 +283,6 @@ export function SupervisorRankingTab({
             period={period}
             hasDifferentiation={hasDifferentiation}
             onOpenSchedule={onOpenSchedule}
-            onEditTarget={onEditTarget}
           />
         </>
       )}

@@ -242,6 +242,80 @@ export function formatTimeArabic12h(timeHHMM: string): string {
   return `${h12}:${mStr} ${suffix}`;
 }
 
+function formatCompactArabicUnit(
+  value: number,
+  singular: string,
+  dual: string,
+  plural: string,
+  elevenPlus: string,
+): string {
+  if (value === 1) return singular;
+  if (value === 2) return dual;
+  if (value >= 3 && value <= 10) return `${value} ${plural}`;
+  return `${value} ${elevenPlus}`;
+}
+
+/**
+ * صيغة مختصرة للوقت المتبقي بعد كلمة «بعد» (مثلاً: «يومين و4 ساعات»، «5 ساعات»، «45 دقيقة»).
+ */
+export function formatCompactRemainingArabic(secondsRemaining: number): string {
+  const safeMinutes = Math.max(1, Math.ceil(secondsRemaining / 60));
+  const days = Math.floor(safeMinutes / 1440);
+  const hours = Math.floor((safeMinutes % 1440) / 60);
+  const minutes = safeMinutes % 60;
+
+  if (days > 0) {
+    const dayStr = formatCompactArabicUnit(days, 'يوم', 'يومين', 'أيام', 'يوماً');
+    if (hours > 0) {
+      const hourStr = formatCompactArabicUnit(hours, 'ساعة', 'ساعتين', 'ساعات', 'ساعة');
+      return `${dayStr} و${hourStr}`;
+    }
+    return dayStr;
+  }
+
+  if (hours > 0) {
+    const hourStr = formatCompactArabicUnit(hours, 'ساعة', 'ساعتين', 'ساعات', 'ساعة');
+    if (minutes > 0 && hours < 12) {
+      const minStr = formatCompactArabicUnit(minutes, 'دقيقة', 'دقيقتين', 'دقائق', 'دقيقة');
+      return `${hourStr} و${minStr}`;
+    }
+    return hourStr;
+  }
+
+  return formatCompactArabicUnit(minutes, 'دقيقة', 'دقيقتين', 'دقائق', 'دقيقة');
+}
+
+/**
+ * صيغة مختصرة جداً للوقت المتبقي في بطاقة هوية المشرف:
+ * - أكثر من يوم: «2 ي 4 س»
+ * - أقل من يوم وأكثر من 10 دقائق: «3 س 47 د»
+ * - آخر 10 دقائق: «9 د 42 ث» (أو «45 ث»)
+ */
+export function formatAbbreviatedRemainingArabic(secondsRemaining: number): string {
+  const safeSeconds = Math.max(0, Math.floor(secondsRemaining));
+  if (safeSeconds <= 600) {
+    const mins = Math.floor(safeSeconds / 60);
+    const secs = safeSeconds % 60;
+    if (mins > 0) {
+      return `${mins} د ${secs} ث`;
+    }
+    return `${Math.max(1, secs)} ث`;
+  }
+
+  const totalMinutes = Math.max(1, Math.ceil(safeSeconds / 60));
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+
+  if (days > 0) {
+    return hours > 0 ? `${days} ي ${hours} س` : `${days} ي`;
+  }
+  if (hours > 0) {
+    return minutes > 0 ? `${hours} س ${minutes} د` : `${hours} س`;
+  }
+  return `${minutes} د`;
+}
+
 function formatRemainingArabic(totalMinutes: number): string {
   const safe = Math.max(1, Math.floor(totalMinutes));
   const days = Math.floor(safe / 1440);
@@ -469,6 +543,8 @@ export function getDayStatus(
   return closed ? 'missed' : 'open';
 }
 
+export type ClosingUrgencyLevel = 'normal' | 'soon' | 'critical' | 'closed';
+
 export interface WeekClosingSummary {
   todayISO: string;
   isTodayRestDay: boolean;
@@ -479,6 +555,16 @@ export interface WeekClosingSummary {
   /** اليوم الافتراضي لمحدد اليوم: اليوم في الأحد–الأربعاء، والأربعاء في الخميس–السبت */
   defaultReferenceDateISO: string;
   isCurrentWeekClosed: boolean;
+  /** الثواني المتبقية حتى موعد إغلاق الأسبوع الحالي (0 عند الإغلاق) */
+  secondsUntilCutoff: number;
+  /** الساعات المتبقية حتى موعد إغلاق الأسبوع الحالي (0 عند الإغلاق) */
+  hoursUntilCutoff: number;
+  /** صيغة مختصرة للوقت المتبقي بعد كلمة «بعد» */
+  shortRemainingLabel: string;
+  /** صيغة مقتضبة جداً للشارة مثل «3 س 47 د» و«9 د 42 ث» في آخر 10 دقائق */
+  compactTimerLabel: string;
+  /** مستوى إلحاح الإغلاق: normal (>24س) | soon (<=24س) | critical (<3س) | closed */
+  closingUrgency: ClosingUrgencyLevel;
   cutoffDayLabel: string;
   cutoffTimeLabel: string;
   statusBannerText: string;
@@ -492,7 +578,7 @@ export function getWeekClosingSummary(
   const cutoffTime = isValidTimeHHMM(settings?.cutoffTime ?? '') ? settings!.cutoffTime : '16:00';
   const timeZone = settings?.timeZone || 'Asia/Riyadh';
 
-  const { dateISO: todayISO } = getNowPartsInTimeZone(now, timeZone);
+  const { dateISO: todayISO, secondsOfDay } = getNowPartsInTimeZone(now, timeZone);
   const isTodayRestDay = !isAllowedWirdDay(todayISO);
   const currentWeekSundayISO = getWeekSundayISO(todayISO);
   const currentWeekAllowedDates = getWeekAllowedDates(currentWeekSundayISO);
@@ -507,10 +593,37 @@ export function getWeekClosingSummary(
     cutoffTime,
     timeZone,
   );
+
+  // حساب الساعات المتبقية بدقة حتى موعد إغلاق الأسبوع الحالي
+  const cutoffDateISO = addDaysToISO(currentWeekSundayISO, cutoffDow);
+  const [cutH, cutM] = cutoffTime.split(':').map(Number);
+  const cutoffSeconds = (cutH * 60 + cutM) * 60;
+  const [ty, tm, td] = todayISO.split('-').map(Number);
+  const [cy, cm, cd] = cutoffDateISO.split('-').map(Number);
+  const dayDiff = Math.round(
+    (Date.UTC(cy, (cm || 1) - 1, cd || 1) - Date.UTC(ty, (tm || 1) - 1, td || 1)) / 86400000,
+  );
+  const secondsRemaining = Math.max(0, dayDiff * 86400 + (cutoffSeconds - secondsOfDay));
+  const secondsUntilCutoff = isCurrentWeekClosed ? 0 : secondsRemaining;
+  const hoursUntilCutoff = secondsUntilCutoff / 3600;
+  const shortRemainingLabel = isCurrentWeekClosed
+    ? ''
+    : formatCompactRemainingArabic(secondsUntilCutoff);
+  const compactTimerLabel = isCurrentWeekClosed
+    ? ''
+    : formatAbbreviatedRemainingArabic(secondsUntilCutoff);
+  const closingUrgency: ClosingUrgencyLevel = isCurrentWeekClosed
+    ? 'closed'
+    : secondsUntilCutoff < 3 * 3600
+      ? 'critical'
+      : hoursUntilCutoff <= 24
+        ? 'soon'
+        : 'normal';
+
   const cutoffDayLabel = ARABIC_WEEKDAYS[cutoffDow] ?? 'الخميس';
   const cutoffTimeLabel = formatTimeArabic12h(cutoffTime);
   const statusBannerText = isCurrentWeekClosed
-    ? 'الأسبوع أُغلق'
+    ? 'التسجيل مغلق · يفتح الأحد'
     : `يُغلق ${cutoffDayLabel} ${cutoffTimeLabel}`;
 
   return {
@@ -521,6 +634,11 @@ export function getWeekClosingSummary(
     requiredDatesSoFar,
     defaultReferenceDateISO,
     isCurrentWeekClosed,
+    secondsUntilCutoff,
+    hoursUntilCutoff,
+    shortRemainingLabel,
+    compactTimerLabel,
+    closingUrgency,
     cutoffDayLabel,
     cutoffTimeLabel,
     statusBannerText,

@@ -37,6 +37,8 @@ interface SupervisorStudentScheduleProps {
   onChangeHistoryRange: (range: InquiryRange) => void;
   onEditTarget: (student: StudentProfile) => void;
   onBackToList?: () => void;
+  subSupervisors?: readonly string[];
+  onChangeSubSupervisor?: (studentId: string, subSupervisor: string) => void;
 }
 
 type ScheduleDisplayRow =
@@ -89,12 +91,15 @@ export function SupervisorStudentSchedule({
   onChangeHistoryRange,
   onEditTarget,
   onBackToList,
+  subSupervisors,
+  onChangeSubSupervisor,
 }: SupervisorStudentScheduleProps) {
   const { student, stats, weekMetrics } = inspectedRow;
   const dailyGoal = getDailyCombinedGoal(student.target);
   const weekTone = getAchievementTone(weekMetrics.goalPercent);
   const requiredDaysCount = Math.max(1, weekSummary.requiredDatesSoFar.length);
 
+  const hasMajorReview = (student.target.majorReviewPages ?? 0) > 0;
   const nonZeroTargetParts = [
     student.target.totalHifzPages > 0
       ? `حفظ ${formatPagesOneDecimal(student.target.totalHifzPages)}`
@@ -102,11 +107,13 @@ export function SupervisorStudentSchedule({
     (student.target.dabtPages ?? 0) > 0
       ? `ضبط ${formatPagesOneDecimal(student.target.dabtPages ?? 0)}`
       : null,
-    (student.target.majorReviewPages ?? 0) > 0
-      ? `كبرى ${formatPagesOneDecimal(student.target.majorReviewPages ?? 0)}`
+    hasMajorReview
+      ? `مراجعة كبرى ${formatPagesOneDecimal(student.target.majorReviewPages ?? 0)}`
       : null,
     (student.target.minorReviewPages ?? 0) > 0
-      ? `صغرى ${formatPagesOneDecimal(student.target.minorReviewPages ?? 0)}`
+      ? `${hasMajorReview ? 'صغرى' : 'مراجعة صغرى'} ${formatPagesOneDecimal(
+          student.target.minorReviewPages ?? 0,
+        )}`
       : null,
   ].filter(Boolean) as string[];
 
@@ -204,6 +211,31 @@ export function SupervisorStudentSchedule({
         </div>
 
         <div className="divide-y divide-neutral-100">
+          {/* المشرف المسؤول (يظهر فقط في واجهة المشرف العام) */}
+          {subSupervisors && subSupervisors.length > 0 && onChangeSubSupervisor && (
+            <div className="px-4 py-3 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <label
+                htmlFor={`sub-supervisor-select-${student.id}`}
+                className="text-xs font-medium text-neutral-500"
+              >
+                المشرف المسؤول
+              </label>
+              <select
+                id={`sub-supervisor-select-${student.id}`}
+                value={(student.subSupervisor || '').trim()}
+                onChange={(e) => onChangeSubSupervisor(student.id, e.target.value)}
+                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#F7F8FA] border border-neutral-200 text-xs font-bold text-[#0D1117] focus:bg-white focus:border-[#E65300] cursor-pointer"
+              >
+                <option value="">بدون مشرف</option>
+                {subSupervisors.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {/* الصف 1: الهدف اليومي */}
           <div className="px-4 py-3.5 sm:px-5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
             <span className="text-xs font-medium text-neutral-500">الهدف اليومي</span>
@@ -274,7 +306,7 @@ export function SupervisorStudentSchedule({
                 onClick={() => onChangeHistoryRange(opt.key)}
                 className={`min-h-[32px] px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                   historyRange === opt.key
-                    ? 'bg-[#0D1117] text-white'
+                    ? 'bg-[#E65300] text-white'
                     : 'text-neutral-600 hover:text-[#0D1117]'
                 }`}
               >

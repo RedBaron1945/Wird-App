@@ -124,13 +124,13 @@ export function TargetModal({ scope, onClose, onSave }: TargetModalProps) {
     { id: 'goal-dabt', label: 'الضبط (صفحة)', value: dabtGoal, set: setDabtGoal },
     {
       id: 'goal-major',
-      label: 'الكبرى (صفحة)',
+      label: 'مراجعة كبرى (صفحة)',
       value: majorReviewGoal,
       set: setMajorReviewGoal,
     },
     {
       id: 'goal-minor',
-      label: 'الصغرى (صفحة)',
+      label: 'مراجعة صغرى (صفحة)',
       value: minorReviewGoal,
       set: setMinorReviewGoal,
     },
@@ -229,7 +229,7 @@ export function TargetModal({ scope, onClose, onSave }: TargetModalProps) {
               className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 text-xs space-y-1"
             >
               <div className="flex items-center gap-1.5 font-bold">
-                <AlertTriangle size={15} className="text-[#E65300] shrink-0" />
+                <AlertTriangle size={15} className="text-amber-600 shrink-0" />
                 <span>تأكيد تطبيق الهدف على جميع الطلاب</span>
               </div>
               <p className="text-amber-900 leading-relaxed">

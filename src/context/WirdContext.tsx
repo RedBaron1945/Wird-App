@@ -41,6 +41,10 @@ interface WirdContextValue {
     target: StudentTarget,
     options?: { effectiveDate?: string; clearPending?: boolean },
   ) => Promise<void>;
+  updateStudentSubSupervisor: (studentId: string, subSupervisor: string) => Promise<boolean>;
+  updateStudentsSubSupervisorBatch: (
+    updates: { studentId: string; subSupervisor: string }[],
+  ) => Promise<boolean>;
   getEntryForDate: (studentId: string, date: string) => DailyWirdEntry | undefined;
   getStudentStats: (
     studentId: string,
@@ -73,6 +77,8 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
     retryFirestoreSync,
     submitWirdEntry: rawSubmitWirdEntry,
     updateStudentTarget,
+    updateStudentSubSupervisor,
+    updateStudentsSubSupervisorBatch,
   } = useFirestoreSync(currentUser);
 
   // إبقاء ملف الطالب أو المشرف النشط محدثًا عند تغيّر بياناته من الدعم الفني أو المزامنة
@@ -176,6 +182,8 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
       logout,
       submitWirdEntry,
       updateStudentTarget,
+      updateStudentSubSupervisor,
+      updateStudentsSubSupervisorBatch,
       getEntryForDate,
       getStudentStats,
     }),
@@ -198,6 +206,8 @@ export function WirdProvider({ children }: { children: React.ReactNode }) {
       logout,
       submitWirdEntry,
       updateStudentTarget,
+      updateStudentSubSupervisor,
+      updateStudentsSubSupervisorBatch,
       getEntryForDate,
       getStudentStats,
     ],

@@ -18,7 +18,6 @@ import {
   MotivationalQuote,
 } from '../../data/motivationalQuotes';
 
-const DAILY_STORAGE_KEY = 'wird_motivation_daily_index_v1';
 const MANUAL_PAUSE_MS = 15000;
 const SWIPE_THRESHOLD_PX = 40;
 
@@ -46,50 +45,9 @@ function splitAyahEndpoints(text: string): {
   };
 }
 
-/** يختار فهرس البداية عشوائيًا مرة واحدة يوميًا ويحفظه مع تاريخ اليوم في localStorage. */
-function getDailyStartIndex(): number {
-  const total = MOTIVATIONAL_QUOTES.length;
-  if (total === 0) return 0;
-
-  const now = new Date();
-  const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
-    2,
-    '0',
-  )}-${String(now.getDate()).padStart(2, '0')}`;
-
-  try {
-    const raw = window.localStorage.getItem(DAILY_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as { date?: unknown; index?: unknown };
-      if (
-        parsed.date === todayKey &&
-        typeof parsed.index === 'number' &&
-        Number.isInteger(parsed.index) &&
-        parsed.index >= 0 &&
-        parsed.index < total
-      ) {
-        return parsed.index;
-      }
-    }
-  } catch {
-    // تجاهل تعذّر القراءة من localStorage
-  }
-
-  const randomIndex = Math.floor(Math.random() * total);
-  try {
-    window.localStorage.setItem(
-      DAILY_STORAGE_KEY,
-      JSON.stringify({ date: todayKey, index: randomIndex }),
-    );
-  } catch {
-    // تجاهل تعذّر الكتابة إلى localStorage
-  }
-  return randomIndex;
-}
-
 export function MotivationCarousel() {
   const total = MOTIVATIONAL_QUOTES.length;
-  const [activeIndex, setActiveIndex] = useState<number>(getDailyStartIndex);
+  const [activeIndex, setActiveIndex] = useState<number>(0);
   // عدّاد يعيد تشغيل شريط التقدّم والانتقال عند التغيير اليدوي أو التلقائي
   const [slideNonce, setSlideNonce] = useState<number>(0);
 

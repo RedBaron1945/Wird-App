@@ -4,8 +4,10 @@
  * ويحمّل الفترات الأقدم تلقائيًا دون بطاقة نطاق يدوية، ويدير التذكير واستثناءات التسجيل المتأخر وتراجع الأهداف.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RotateCcw, X } from 'lucide-react';
+import { Copy, RotateCcw, User, Users, X } from 'lucide-react';
 import { useWird } from '../../context/WirdContext';
+import { SUPERVISOR_UID } from '../../data/linkedAccounts';
+import { normalizeArabicPersonName, TAKWEEN_SUB_SUPERVISOR_NAMES } from '../../data/subSupervisors';
 import { useNotifications } from '../../hooks/useNotifications';
 import { StudentTarget, SupervisorProfile } from '../../types';
 import { getLastCircleTarget, saveLastCircleTarget } from '../../utils/circleTargetMemory';
@@ -25,7 +27,6 @@ import {
 import {
   buildRankedRows,
   buildSupervisorStudentRows,
-  computeWeeklyCommitmentPercent,
   SortMetric,
   sumCirclePeriodBreakdown,
   SupervisorPeriod,
@@ -34,13 +35,13 @@ import {
 import { buildWeeklySummaryReport } from '../../utils/weeklySummaryReport';
 import { formatPushDeliveryMessage } from '../../services/webPush';
 import { AppFooter } from '../common/AppFooter';
-import { DashboardHeader } from '../common/DashboardHeader';
+import { DashboardHeader, HeaderCopyStatus } from '../common/DashboardHeader';
 import { FirestoreRulesBanner } from '../common/FirestoreRulesBanner';
 import { ToastBanner } from '../common/ToastBanner';
-import { SupervisorInquiryTab } from './SupervisorInquiryTab';
+import { SupervisorInquiryTab, UNASSIGNED_SUB_SUPERVISOR_FILTER } from './SupervisorInquiryTab';
 import { SupervisorKpiStrip } from './SupervisorKpiStrip';
 import { SupervisorMissingTab } from './SupervisorMissingTab';
-import { SupervisorMobileNav, SupervisorTab } from './SupervisorMobileNav';
+import { MissingBadgeSeverity, SupervisorMobileNav, SupervisorTab } from './SupervisorMobileNav';
 import { SupervisorRankingTab } from './SupervisorRankingTab';
 import { InquiryRange } from './SupervisorStudentSchedule';
 import { SupervisorTargetsTab } from './SupervisorTargetsTab';
@@ -69,32 +70,73 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
     loadedSinceDate,
     loadOlderEntries,
     updateStudentTarget,
+    updateStudentSubSupervisor,
     getEntryForDate,
   } = useWird();
   const { sendNotification } = useNotifications();
+  const isGeneralSupervisor = supervisor.id === SUPERVISOR_UID;
 
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNowTick(Date.now()), 60000);
-    return () => window.clearInterval(id);
-  }, []);
-
   const now = useMemo(() => new Date(nowTick), [nowTick]);
   const weekSummary = useMemo(
     () => getWeekClosingSummary(now, deadlineSettings),
     [now, deadlineSettings],
   );
 
-  const supervisorCircle = (supervisor.circle || '').trim();
+  const isInFinalTenMinutes =
+    !weekSummary.isCurrentWeekClosed &&
+    weekSummary.secondsUntilCutoff > 0 &&
+    weekSummary.secondsUntilCutoff <= 600;
+
+  useEffect(() => {
+    const intervalMs = isInFinalTenMinutes ? 1000 : 60000;
+    const id = window.setInterval(() => setNowTick(Date.now()), intervalMs);
+    return () => window.clearInterval(id);
+  }, [isInFinalTenMinutes]);
+
+  const availableCircles = useMemo(() => {
+    const rawCircle = (supervisor.circle || '').trim();
+    if (rawCircle) {
+      const split = rawCircle
+        .split(/[،,|]/)
+        .map((c) => c.trim())
+        .filter(Boolean);
+      return Array.from(new Set(split));
+    }
+    const studentCircles = Array.from(
+      new Set(
+        students
+          .filter((s) => !s.disabled)
+          .map((s) => (s.circle || '').trim())
+          .filter(Boolean),
+      ),
+    );
+    return studentCircles;
+  }, [supervisor.circle, students]);
+
+  const [selectedCircle, setSelectedCircle] = useState<string>(() => availableCircles[0] ?? '');
+
+  useEffect(() => {
+    if (availableCircles.length === 0) {
+      if (selectedCircle) setSelectedCircle('');
+      return;
+    }
+    if (!availableCircles.includes(selectedCircle)) {
+      setSelectedCircle(availableCircles[0]);
+    }
+  }, [availableCircles, selectedCircle]);
+
+  const activeCircle = availableCircles.length > 0 ? selectedCircle || availableCircles[0] : '';
+
   const visibleStudents = useMemo(() => {
     return students.filter((student) => {
       if (student.disabled) return false;
-      if (supervisorCircle && student.circle.trim() !== supervisorCircle) {
+      if (activeCircle && student.circle.trim() !== activeCircle) {
         return false;
       }
       return true;
     });
-  }, [students, supervisorCircle]);
+  }, [students, activeCircle]);
 
   const [activeTab, setActiveTab] = useState<SupervisorTab>('ranking');
   // يفتح افتراضياً على آخر يوم تسجيل: اليوم في الأحد–الأربعاء، والأربعاء في الخميس–السبت
@@ -104,17 +146,42 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
   const [period, setPeriod] = useState<SupervisorPeriod>('week');
   const [sortMetric, setSortMetric] = useState<SortMetric>('total');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const [selectedSubSupervisor, setSelectedSubSupervisor] = useState<string>('all');
   const [selectedStudentId, setSelectedStudentId] = useState<string>(visibleStudents[0]?.id ?? '');
   const [mobileShowDetail, setMobileShowDetail] = useState<boolean>(false);
   const [historyRange, setHistoryRange] = useState<InquiryRange>('week');
   const [targetEditScope, setTargetEditScope] = useState<TargetEditScope | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [undoSnapshot, setUndoSnapshot] = useState<TargetUndoSnapshot | null>(null);
+  const [isScrolled, setIsScrolled] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<HeaderCopyStatus>('idle');
+  const [copyPickerOpen, setCopyPickerOpen] = useState(false);
+  const [lastCopyScope, setLastCopyScope] = useState<string>('all');
+  const [manualCopyReportText, setManualCopyReportText] = useState<string | null>(null);
+  const manualCopyTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const copyResetTimerRef = useRef<number | null>(null);
   const undoTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const handleScroll = () => {
+      setIsScrolled(window.scrollY > 110);
+    };
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (copyResetTimerRef.current) {
+        window.clearTimeout(copyResetTimerRef.current);
+      }
+    };
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
-    window.setTimeout(() => setToastMsg(null), 4500);
+    window.setTimeout(() => setToastMsg(null), 3500);
   }, []);
 
   // تحميل تلقائي للفترات الأقدم عند التنقل لأسبوع سابق أو نطاق 30 يوماً أو «الكل»
@@ -215,7 +282,8 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
     [studentRows],
   );
 
-  const missingTabCount = weeklyMissingStudents.length;
+  const weeklyIncompleteCount = weeklyMissingStudents.length;
+  const weekCompletedAllCount = Math.max(0, studentRows.length - weeklyIncompleteCount);
 
   const submittedTodayCount =
     referenceDayStatus === 'rest' ? 0 : studentRows.length - missingTodayStudents.length;
@@ -225,29 +293,105 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
     [studentRows],
   );
 
-  const weeklyCommitmentPercent = useMemo(
-    () => computeWeeklyCommitmentPercent(studentRows, selectedWeekRequiredDates.length),
-    [studentRows, selectedWeekRequiredDates.length],
+  const weekZeroStudentsCount = Math.max(0, studentRows.length - weekActiveStudentsCount);
+
+  const overdueOver7DaysCount = useMemo(
+    () =>
+      weeklyMissingStudents.filter(
+        (row) => row.daysSinceLastLog !== null && row.daysSinceLastLog > 7,
+      ).length,
+    [weeklyMissingStudents],
   );
+
+  // شارة تبويب «لم يسجلوا» تظهر فقط حين يلزم إجراء: قرب إغلاق الأسبوع أو وجود منقطع > 7 أيام
+  const missingBadge = useMemo<{
+    count: number;
+    severity: MissingBadgeSeverity;
+  }>(() => {
+    if (isSelectedWeekClosed || weeklyIncompleteCount === 0) {
+      return { count: 0, severity: 'none' };
+    }
+    if (weekSummary.closingUrgency === 'critical') {
+      return { count: weeklyIncompleteCount, severity: 'danger' };
+    }
+    if (weekSummary.closingUrgency === 'soon') {
+      return { count: weeklyIncompleteCount, severity: 'warning' };
+    }
+    if (overdueOver7DaysCount > 0) {
+      return { count: overdueOver7DaysCount, severity: 'danger' };
+    }
+    return { count: 0, severity: 'none' };
+  }, [
+    isSelectedWeekClosed,
+    weeklyIncompleteCount,
+    weekSummary.closingUrgency,
+    overdueOver7DaysCount,
+  ]);
 
   const circlePagesBreakdown = useMemo(
     () => sumCirclePeriodBreakdown(studentRows, period),
     [studentRows, period],
   );
 
-  const filteredInquiryStudents = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const base = [...studentRows].sort((a, b) =>
-      a.student.name.localeCompare(b.student.name, 'ar'),
-    );
-    if (!q) return base;
-    return base.filter((row) => row.student.name.toLowerCase().includes(q));
-  }, [studentRows, searchQuery]);
+  const { subSupervisorCounts, unassignedSubSupervisorCount } = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const name of TAKWEEN_SUB_SUPERVISOR_NAMES) {
+      counts[name] = 0;
+    }
+    let unassigned = 0;
+    for (const student of visibleStudents) {
+      const assigned = (student.subSupervisor || '').trim();
+      if (!assigned) {
+        unassigned += 1;
+      } else if (assigned in counts) {
+        counts[assigned] += 1;
+      }
+    }
+    return {
+      subSupervisorCounts: counts,
+      unassignedSubSupervisorCount: unassigned,
+    };
+  }, [visibleStudents]);
 
-  const inspectedRow = useMemo(
-    () => studentRows.find((row) => row.student.id === selectedStudentId) ?? studentRows[0],
-    [studentRows, selectedStudentId],
-  );
+  const filteredInquiryStudents = useMemo(() => {
+    const rawQ = searchQuery.trim().toLowerCase();
+    const normQ = normalizeArabicPersonName(searchQuery);
+    let base = [...studentRows].sort((a, b) => a.student.name.localeCompare(b.student.name, 'ar'));
+
+    if (isGeneralSupervisor && selectedSubSupervisor !== 'all') {
+      if (selectedSubSupervisor === UNASSIGNED_SUB_SUPERVISOR_FILTER) {
+        base = base.filter((row) => !(row.student.subSupervisor || '').trim());
+      } else {
+        base = base.filter(
+          (row) => (row.student.subSupervisor || '').trim() === selectedSubSupervisor,
+        );
+      }
+    }
+
+    if (!rawQ) return base;
+    return base.filter(
+      (row) =>
+        row.student.name.toLowerCase().includes(rawQ) ||
+        normalizeArabicPersonName(row.student.name).includes(normQ),
+    );
+  }, [studentRows, searchQuery, isGeneralSupervisor, selectedSubSupervisor]);
+
+  const inspectedRow = useMemo(() => {
+    if (activeTab === 'inquiry' && isGeneralSupervisor && selectedSubSupervisor !== 'all') {
+      return (
+        filteredInquiryStudents.find((row) => row.student.id === selectedStudentId) ??
+        filteredInquiryStudents[0]
+      );
+    }
+    return studentRows.find((row) => row.student.id === selectedStudentId) ?? studentRows[0];
+  }, [
+    activeTab,
+    isGeneralSupervisor,
+    selectedSubSupervisor,
+    filteredInquiryStudents,
+    studentRows,
+    selectedStudentId,
+  ]);
 
   const inquiryDates = useMemo(() => {
     if (historyRange === 'week') {
@@ -260,11 +404,36 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
     return getLastNDates(count, weekSummary.todayISO);
   }, [historyRange, weekSummary.currentWeekSundayISO, weekSummary.todayISO]);
 
-  const openStudentSchedule = useCallback((studentId: string) => {
-    setSelectedStudentId(studentId);
-    setMobileShowDetail(true);
-    setActiveTab('inquiry');
-  }, []);
+  const openStudentSchedule = useCallback(
+    (studentId: string) => {
+      if (isGeneralSupervisor) {
+        setSelectedSubSupervisor('all');
+      }
+      setSelectedStudentId(studentId);
+      setMobileShowDetail(true);
+      setActiveTab('inquiry');
+    },
+    [isGeneralSupervisor],
+  );
+
+  const handleChangeStudentSubSupervisor = useCallback(
+    async (studentId: string, subSupervisor: string) => {
+      const targetStudent = visibleStudents.find((s) => s.id === studentId);
+      const ok = await updateStudentSubSupervisor(studentId, subSupervisor);
+      if (!ok) {
+        showToast('تعذر حفظ ربط الطالب بالمشرف، يرجى المحاولة مجدداً.');
+        return;
+      }
+      const studentName = targetStudent?.name ?? 'الطالب';
+      const trimmed = subSupervisor.trim();
+      if (trimmed) {
+        showToast(`تم ربط ${studentName} بالمشرف ${trimmed} ✓`);
+      } else {
+        showToast(`تم فك ربط ${studentName} عن المشرف ✓`);
+      }
+    },
+    [visibleStudents, updateStudentSubSupervisor, showToast],
+  );
 
   const handleSelectTab = useCallback((tab: SupervisorTab) => {
     setActiveTab(tab);
@@ -273,53 +442,137 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
     }
   }, []);
 
-  const handleCopyWeeklySummary = useCallback(async (): Promise<boolean> => {
-    if (visibleStudents.length === 0) {
-      showToast('لا يوجد طلاب لنسخ ملخص الأسبوع.');
-      return false;
-    }
-
-    const reportText = buildWeeklySummaryReport({
-      students: visibleStudents,
-      entries,
-      weekSundayISO: selectedWeekSunday,
-    });
-
-    const weekRange = formatArabicWeekRange(
-      selectedWeekSunday,
-      shiftDateISO(selectedWeekSunday, 3),
-    );
-
-    try {
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(reportText);
-      } else {
-        throw new Error('clipboard-unavailable');
+  const buildScopedSummaryReport = useCallback(
+    (scope: string): { text: string; count: number; label: string } => {
+      if (scope === 'all') {
+        return {
+          text: buildWeeklySummaryReport({
+            students: visibleStudents,
+            entries,
+            weekSundayISO: selectedWeekSunday,
+            groupBySubSupervisor: isGeneralSupervisor,
+            subSupervisorOrder: isGeneralSupervisor ? TAKWEEN_SUB_SUPERVISOR_NAMES : undefined,
+          }),
+          count: visibleStudents.length,
+          label: 'الجميع',
+        };
       }
-      showToast(`تم نسخ ملخص الأسبوع (${weekRange}) بنجاح.`);
-      return true;
-    } catch {
-      try {
-        const textarea = document.createElement('textarea');
-        textarea.value = reportText;
-        textarea.setAttribute('readonly', '');
-        textarea.style.position = 'fixed';
-        textarea.style.opacity = '0';
-        textarea.style.pointerEvents = 'none';
-        document.body.appendChild(textarea);
-        textarea.focus();
-        textarea.select();
-        const copied = document.execCommand('copy');
-        document.body.removeChild(textarea);
-        if (!copied) throw new Error('execCommand-failed');
-        showToast(`تم نسخ ملخص الأسبوع (${weekRange}) بنجاح.`);
-        return true;
-      } catch {
-        showToast('تعذر النسخ التلقائي؛ يرجى منح المتصفح إذن الحافظة.');
+
+      if (scope === UNASSIGNED_SUB_SUPERVISOR_FILTER) {
+        const filtered = visibleStudents.filter((s) => !(s.subSupervisor || '').trim());
+        return {
+          text: buildWeeklySummaryReport({
+            students: filtered,
+            entries,
+            weekSundayISO: selectedWeekSunday,
+            sectionTitle: 'غير مرتبطين بمشرف',
+          }),
+          count: filtered.length,
+          label: 'غير المرتبطين بمشرف',
+        };
+      }
+
+      const filtered = visibleStudents.filter((s) => (s.subSupervisor || '').trim() === scope);
+      return {
+        text: buildWeeklySummaryReport({
+          students: filtered,
+          entries,
+          weekSundayISO: selectedWeekSunday,
+          sectionTitle: `المشرف: ${scope}`,
+        }),
+        count: filtered.length,
+        label: scope,
+      };
+    },
+    [visibleStudents, entries, selectedWeekSunday, isGeneralSupervisor],
+  );
+
+  const handleOpenManualSummary = useCallback(() => {
+    const { text, count } = buildScopedSummaryReport(lastCopyScope);
+    if (count === 0 || !text) {
+      showToast('لا يوجد طلاب لعرض ملخص الأسبوع.');
+      return;
+    }
+    setManualCopyReportText(text);
+  }, [buildScopedSummaryReport, lastCopyScope, showToast]);
+
+  const handleCopyWeeklySummary = useCallback(
+    async (scope: string = 'all'): Promise<boolean> => {
+      if (copyResetTimerRef.current) {
+        window.clearTimeout(copyResetTimerRef.current);
+        copyResetTimerRef.current = null;
+      }
+
+      setLastCopyScope(scope);
+      const { text: reportText, count, label } = buildScopedSummaryReport(scope);
+
+      if (count === 0 || !reportText) {
+        showToast('لا يوجد طلاب لنسخ ملخص الأسبوع.');
         return false;
       }
+
+      const weekRange = formatArabicWeekRange(
+        selectedWeekSunday,
+        shiftDateISO(selectedWeekSunday, 3),
+      );
+
+      const markCopied = () => {
+        setCopyStatus('copied');
+        const toastLabel =
+          scope === 'all'
+            ? `تم نسخ ملخص الأسبوع للجميع (${weekRange})`
+            : `تم نسخ ملخص الأسبوع — ${label} (${weekRange})`;
+        showToast(toastLabel);
+        copyResetTimerRef.current = window.setTimeout(() => {
+          setCopyStatus('idle');
+        }, 2000);
+      };
+
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(reportText);
+        } else {
+          throw new Error('clipboard-unavailable');
+        }
+        markCopied();
+        return true;
+      } catch {
+        try {
+          const textarea = document.createElement('textarea');
+          textarea.value = reportText;
+          textarea.setAttribute('readonly', '');
+          textarea.style.position = 'fixed';
+          textarea.style.opacity = '0';
+          textarea.style.pointerEvents = 'none';
+          document.body.appendChild(textarea);
+          textarea.focus();
+          textarea.select();
+          const copied = document.execCommand('copy');
+          document.body.removeChild(textarea);
+          if (!copied) throw new Error('execCommand-failed');
+          markCopied();
+          return true;
+        } catch {
+          setCopyStatus('failed');
+          showToast('تعذّر النسخ تلقائياً — يمكنك فتح الملخص للتحديد اليدوي.');
+          return false;
+        }
+      }
+    },
+    [buildScopedSummaryReport, selectedWeekSunday, showToast],
+  );
+
+  const handleTriggerCopyWeeklySummary = useCallback(() => {
+    if (visibleStudents.length === 0) {
+      showToast('لا يوجد طلاب لنسخ ملخص الأسبوع.');
+      return;
     }
-  }, [visibleStudents, entries, selectedWeekSunday, showToast]);
+    if (isGeneralSupervisor) {
+      setCopyPickerOpen(true);
+      return;
+    }
+    void handleCopyWeeklySummary('all');
+  }, [visibleStudents.length, isGeneralSupervisor, showToast, handleCopyWeeklySummary]);
 
   const handleSendInAppReminder = useCallback(
     async (targetRows: SupervisorStudentRow[]) => {
@@ -447,6 +700,19 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
     <div className="min-h-screen bg-[#F7F8FA] text-[#0D1117] pb-[calc(5rem+env(safe-area-inset-bottom))] md:pb-12">
       <DashboardHeader
         navAriaLabel="أقسام لوحة المشرف"
+        compactScrollTitle={supervisor.name}
+        collapsedCopyAction={{
+          status: copyStatus,
+          label: 'نسخ ملخص الأسبوع',
+          onClick: () => {
+            if (copyStatus === 'failed') {
+              handleOpenManualSummary();
+            } else {
+              handleTriggerCopyWeeklySummary();
+            }
+          },
+        }}
+        isScrolled={isScrolled}
         navItems={[
           {
             id: 'ranking',
@@ -456,8 +722,10 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
           },
           {
             id: 'missing',
-            label: missingTabCount > 0 ? `لم يسجلوا (${missingTabCount})` : 'لم يسجلوا',
+            label: 'لم يسجلوا',
             active: activeTab === 'missing',
+            badgeCount: missingBadge.severity !== 'none' ? missingBadge.count : undefined,
+            badgeSeverity: missingBadge.severity !== 'none' ? missingBadge.severity : undefined,
             onClick: () => handleSelectTab('missing'),
           },
           {
@@ -477,7 +745,7 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
         notificationRecipients={visibleStudents}
       />
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-4 sm:pt-6 space-y-4 sm:space-y-5">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 pt-3.5 sm:pt-5 space-y-4 sm:space-y-5">
         <FirestoreRulesBanner />
         <ToastBanner message={toastMsg} onClose={() => setToastMsg(null)} />
 
@@ -512,21 +780,30 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
 
         <SupervisorKpiStrip
           supervisor={supervisor}
+          activeCircle={activeCircle}
+          availableCircles={availableCircles}
+          onChangeCircle={availableCircles.length > 1 ? setSelectedCircle : undefined}
+          copyStatus={copyStatus}
+          onCopyWeeklySummary={handleTriggerCopyWeeklySummary}
+          onOpenManualSummary={handleOpenManualSummary}
+          showDateAndBar={activeTab === 'ranking' || activeTab === 'missing'}
           showCards={activeTab === 'ranking'}
           navigationMode={activeTab === 'missing' ? 'week' : 'day'}
           referenceDate={referenceDate}
           referenceDayStatus={referenceDayStatus}
           weekSummary={weekSummary}
+          isSelectedWeekClosed={isSelectedWeekClosed}
           period={period}
           totalStudents={visibleStudents.length}
           submittedTodayCount={submittedTodayCount}
           missingTodayCount={missingTodayStudents.length}
           weekActiveStudentsCount={weekActiveStudentsCount}
-          weeklyCommitmentPercent={weeklyCommitmentPercent}
+          weekZeroStudentsCount={weekZeroStudentsCount}
+          weekCompletedAllCount={weekCompletedAllCount}
+          weeklyIncompleteCount={weeklyIncompleteCount}
           circlePagesBreakdown={circlePagesBreakdown}
           onChangeReferenceDate={setReferenceDate}
           onOpenMissingTab={() => handleSelectTab('missing')}
-          onCopyWeeklySummary={handleCopyWeeklySummary}
         />
 
         {activeTab === 'ranking' && (
@@ -539,7 +816,6 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
             onChangePeriod={setPeriod}
             onChangeSortMetric={setSortMetric}
             onOpenSchedule={openStudentSchedule}
-            onEditTarget={(student) => setTargetEditScope({ mode: 'single', student })}
           />
         )}
 
@@ -575,6 +851,15 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
             onBackToMobileList={() => setMobileShowDetail(false)}
             onChangeHistoryRange={setHistoryRange}
             onEditTarget={(student) => setTargetEditScope({ mode: 'single', student })}
+            subSupervisors={isGeneralSupervisor ? TAKWEEN_SUB_SUPERVISOR_NAMES : undefined}
+            selectedSubSupervisor={isGeneralSupervisor ? selectedSubSupervisor : 'all'}
+            totalStudentsCount={visibleStudents.length}
+            subSupervisorCounts={isGeneralSupervisor ? subSupervisorCounts : undefined}
+            unassignedCount={isGeneralSupervisor ? unassignedSubSupervisorCount : 0}
+            onChangeSubSupervisor={isGeneralSupervisor ? setSelectedSubSupervisor : undefined}
+            onChangeStudentSubSupervisor={
+              isGeneralSupervisor ? handleChangeStudentSubSupervisor : undefined
+            }
           />
         )}
 
@@ -604,7 +889,8 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
 
       <SupervisorMobileNav
         activeTab={activeTab}
-        missingCount={missingTabCount}
+        missingBadgeCount={missingBadge.count}
+        missingBadgeSeverity={missingBadge.severity}
         onSelectTab={handleSelectTab}
       />
 
@@ -613,6 +899,200 @@ export function SupervisorDashboard({ supervisor }: { supervisor: SupervisorProf
         onClose={() => setTargetEditScope(null)}
         onSave={handleSaveTargets}
       />
+
+      {/* نافذة اختيار نطاق نسخ ملخص الأسبوع (الكل مرتّباً حسب المشرف أو مشرف محدد) */}
+      {copyPickerOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0D1117]/55 backdrop-blur-xs p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="copy-scope-picker-title"
+          onClick={() => setCopyPickerOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-md max-h-[86dvh] flex flex-col bg-white rounded-t-3xl sm:rounded-3xl border border-neutral-200 overflow-hidden"
+          >
+            <div className="sm:hidden flex justify-center pt-3 pb-1">
+              <div className="w-10 h-1.5 rounded-full bg-neutral-300" />
+            </div>
+
+            <div className="px-5 pt-3 sm:pt-4 pb-3.5 border-b border-neutral-200 flex items-center justify-between gap-3">
+              <div>
+                <h2
+                  id="copy-scope-picker-title"
+                  className="font-display text-base font-bold text-[#0D1117]"
+                >
+                  نسخ ملخص الأسبوع
+                </h2>
+                <p className="text-xs text-neutral-500 mt-0.5 tabular-nums">
+                  {formatArabicWeekRange(selectedWeekSunday, shiftDateISO(selectedWeekSunday, 3))}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCopyPickerOpen(false)}
+                aria-label="إغلاق"
+                className="w-10 h-10 rounded-xl flex items-center justify-center text-neutral-500 hover:bg-neutral-100 hover:text-[#0D1117] cursor-pointer shrink-0"
+              >
+                <X size={19} />
+              </button>
+            </div>
+
+            <div className="p-3 sm:p-4 space-y-1.5 overflow-y-auto pb-safe">
+              {/* خيار الكل (مرتّب حسب المشرف) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setCopyPickerOpen(false);
+                  void handleCopyWeeklySummary('all');
+                }}
+                className="w-full min-h-[52px] px-3.5 py-2.5 rounded-2xl bg-[#FFF3EC] hover:bg-[#FFE8DA] border border-[#E65300]/20 text-right flex items-center justify-between gap-3 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-9 h-9 rounded-xl bg-[#E65300] text-white flex items-center justify-center shrink-0">
+                    <Users size={16} />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold text-[#0D1117]">الكل</div>
+                    <div className="text-[11px] text-neutral-600">مرتّب حسب المشرف</div>
+                  </div>
+                </div>
+                <span className="text-xs font-bold text-[#E65300] tabular-nums whitespace-nowrap shrink-0">
+                  {formatArabicStudents(visibleStudents.length)}
+                </span>
+              </button>
+
+              <div className="pt-2 pb-1 px-1 text-[11px] font-semibold text-neutral-400">
+                أو اختر مشرفاً محدداً
+              </div>
+
+              {TAKWEEN_SUB_SUPERVISOR_NAMES.map((supName) => {
+                const count = subSupervisorCounts[supName] ?? 0;
+                return (
+                  <button
+                    key={supName}
+                    type="button"
+                    disabled={count === 0}
+                    onClick={() => {
+                      setCopyPickerOpen(false);
+                      void handleCopyWeeklySummary(supName);
+                    }}
+                    className="w-full min-h-[48px] px-3.5 py-2 rounded-2xl bg-white hover:bg-[#F7F8FA] disabled:opacity-45 border border-neutral-200/80 text-right flex items-center justify-between gap-3 transition-colors cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-8 h-8 rounded-xl bg-[#F7F8FA] text-neutral-600 flex items-center justify-center shrink-0">
+                        <User size={15} />
+                      </span>
+                      <span className="text-sm font-semibold text-[#0D1117] truncate">
+                        <bdi>{supName}</bdi>
+                      </span>
+                    </div>
+                    <span className="text-xs font-medium text-neutral-500 tabular-nums whitespace-nowrap shrink-0">
+                      {formatArabicStudents(count)}
+                    </span>
+                  </button>
+                );
+              })}
+
+              {unassignedSubSupervisorCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCopyPickerOpen(false);
+                    void handleCopyWeeklySummary(UNASSIGNED_SUB_SUPERVISOR_FILTER);
+                  }}
+                  className="w-full min-h-[48px] px-3.5 py-2 rounded-2xl bg-white hover:bg-[#F7F8FA] border border-neutral-200/80 text-right flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="w-8 h-8 rounded-xl bg-[#F7F8FA] text-neutral-500 flex items-center justify-center shrink-0">
+                      <User size={15} />
+                    </span>
+                    <span className="text-sm font-semibold text-neutral-700 truncate">
+                      غير مرتبطين بمشرف
+                    </span>
+                  </div>
+                  <span className="text-xs font-medium text-neutral-500 tabular-nums whitespace-nowrap shrink-0">
+                    {formatArabicStudents(unassignedSubSupervisorCount)}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* نافذة النسخ اليدوي عند تعذّر الوصول إلى الحافظة */}
+      {manualCopyReportText !== null && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0D1117]/55 backdrop-blur-xs p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="manual-summary-title"
+          onClick={() => setManualCopyReportText(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-lg max-h-[88dvh] flex flex-col bg-white rounded-t-3xl sm:rounded-3xl border border-neutral-200 overflow-hidden"
+          >
+            <div className="px-5 py-4 border-b border-neutral-200 flex items-center justify-between gap-3">
+              <div>
+                <h2
+                  id="manual-summary-title"
+                  className="font-display text-base font-bold text-[#0D1117]"
+                >
+                  ملخص الأسبوع للتحديد اليدوي
+                </h2>
+                <p className="text-xs text-neutral-500 mt-0.5">حدّد النص أدناه ثم انسخه يدوياً</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setManualCopyReportText(null)}
+                aria-label="إغلاق"
+                className="w-10 h-10 rounded-xl flex items-center justify-center text-neutral-500 hover:bg-neutral-100 hover:text-[#0D1117] cursor-pointer shrink-0"
+              >
+                <X size={19} />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 flex-1 overflow-y-auto">
+              <textarea
+                ref={manualCopyTextareaRef}
+                readOnly
+                value={manualCopyReportText}
+                onFocus={(e) => e.currentTarget.select()}
+                rows={12}
+                className="w-full p-3.5 rounded-2xl bg-[#F7F8FA] border border-neutral-200 text-xs sm:text-sm text-[#0D1117] leading-relaxed font-sans resize-none focus:outline-none focus:border-[#E65300]"
+              />
+            </div>
+
+            <div className="px-4 sm:px-5 py-3.5 border-t border-neutral-200 flex items-center gap-2 pb-safe">
+              <button
+                type="button"
+                onClick={() => {
+                  const el = manualCopyTextareaRef.current;
+                  if (el) {
+                    el.focus();
+                    el.select();
+                    el.setSelectionRange(0, el.value.length);
+                  }
+                }}
+                className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#E65300] hover:bg-[#CC4900] text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Copy size={15} />
+                <span>تحديد النص بالكامل</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setManualCopyReportText(null)}
+                className="min-h-[44px] px-4 rounded-xl bg-white border border-neutral-200 hover:bg-neutral-50 text-neutral-700 text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+              >
+                إغلاق
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -5,7 +5,15 @@
  * - النقر على الصف يفتح تعديل الطالب مباشرة، والسطر يعرض المقاييس > 0 فقط والمجموع في الطرف الآخر.
  */
 import { useMemo, useState } from 'react';
-import { ArrowUpDown, Check, Search, SlidersHorizontal, Target } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowUpDown,
+  Check,
+  Search,
+  SlidersHorizontal,
+  Target,
+  X,
+} from 'lucide-react';
 import { StudentProfile, StudentTarget } from '../../types';
 import { getStudentDisplayTarget } from '../../utils/circleTargetMemory';
 import { formatArabicStudents, formatPagesOneDecimal } from '../../utils/wirdFormat';
@@ -23,17 +31,20 @@ interface SupervisorTargetsTabProps {
 
 function getNonZeroTargetParts(target: StudentTarget): string[] {
   const parts: string[] = [];
+  const hasMajor = (target.majorReviewPages ?? 0) > 0;
   if (target.totalHifzPages > 0) {
     parts.push(`حفظ ${formatPagesOneDecimal(target.totalHifzPages)}`);
   }
   if ((target.dabtPages ?? 0) > 0) {
     parts.push(`ضبط ${formatPagesOneDecimal(target.dabtPages ?? 0)}`);
   }
-  if ((target.majorReviewPages ?? 0) > 0) {
-    parts.push(`كبرى ${formatPagesOneDecimal(target.majorReviewPages ?? 0)}`);
+  if (hasMajor) {
+    parts.push(`مراجعة كبرى ${formatPagesOneDecimal(target.majorReviewPages ?? 0)}`);
   }
   if ((target.minorReviewPages ?? 0) > 0) {
-    parts.push(`صغرى ${formatPagesOneDecimal(target.minorReviewPages ?? 0)}`);
+    parts.push(
+      `${hasMajor ? 'صغرى' : 'مراجعة صغرى'} ${formatPagesOneDecimal(target.minorReviewPages ?? 0)}`,
+    );
   }
   return parts;
 }
@@ -47,6 +58,7 @@ export function SupervisorTargetsTab({
   const [searchQuery, setSearchQuery] = useState('');
   const [sortMode, setSortMode] = useState<TargetSortMode>('name');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [confirmEditAllOpen, setConfirmEditAllOpen] = useState(false);
 
   const filteredAndSortedRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -134,9 +146,9 @@ export function SupervisorTargetsTab({
 
               <button
                 type="button"
-                onClick={onEditAllTargets}
+                onClick={() => setConfirmEditAllOpen(true)}
                 disabled={studentRows.length === 0}
-                className="min-h-[38px] px-3.5 rounded-xl bg-[#FFF3EC] hover:bg-[#FFE4D4] disabled:opacity-50 text-[#E65300] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                className="min-h-[38px] px-3.5 rounded-xl border border-neutral-200 hover:border-[#E65300] hover:text-[#E65300] bg-white disabled:opacity-50 text-[#0D1117] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <SlidersHorizontal size={14} />
                 <span>تعديل للجميع</span>
@@ -279,6 +291,70 @@ export function SupervisorTargetsTab({
               >
                 <Target size={14} />
                 <span>تعديل المحدّدين ({selectedStudents.length})</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* نافذة تأكيد قبل فتح تعديل الهدف لجميع الطلاب */}
+      {confirmEditAllOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-[#0D1117]/55 backdrop-blur-xs p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-edit-all-title"
+          onClick={() => setConfirmEditAllOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full sm:max-w-sm bg-white rounded-t-3xl sm:rounded-3xl border border-neutral-200 p-5 sm:p-6 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+                  <AlertTriangle size={20} />
+                </div>
+                <h3
+                  id="confirm-edit-all-title"
+                  className="font-display text-base font-bold text-[#0D1117]"
+                >
+                  تعديل الهدف لجميع الطلاب
+                </h3>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setConfirmEditAllOpen(false)}
+                aria-label="إغلاق"
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-neutral-500 hover:bg-neutral-100 hover:text-[#0D1117] cursor-pointer shrink-0"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <p className="text-xs sm:text-sm text-neutral-600 leading-relaxed tabular-nums">
+              أنت على وشك تعديل الهدف اليومي لجميع طلاب الحلقة (
+              <strong className="text-[#0D1117]">{formatArabicStudents(studentRows.length)}</strong>
+              ) دفعة واحدة، وسيحل الهدف الجديد محل الأهداف الفردية الحالية.
+            </p>
+
+            <div className="flex items-center gap-2.5 pt-1 pb-safe">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmEditAllOpen(false);
+                  onEditAllTargets();
+                }}
+                className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#E65300] hover:bg-[#CC4900] text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                متابعة ({formatArabicStudents(studentRows.length)})
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmEditAllOpen(false)}
+                className="min-h-[44px] px-4 rounded-xl bg-white border border-neutral-200 hover:bg-neutral-50 text-neutral-700 text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+              >
+                إلغاء
               </button>
             </div>
           </div>

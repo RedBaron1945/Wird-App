@@ -13,6 +13,7 @@ import {
   query,
   setDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { BASAIR_SUPERVISOR_UID, UNIFIED_TARGET_POLICY_VERSION } from '../data/linkedAccounts';
 import { db, handleFirestoreError, OperationType } from '../firebase';
@@ -601,6 +602,78 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
     [],
   );
 
+  const updateStudentSubSupervisor = useCallback(
+    async (studentId: string, subSupervisor: string): Promise<boolean> => {
+      const normalized = subSupervisor.trim();
+
+      setStudents((prev) =>
+        prev.map((student) =>
+          student.id === studentId ? { ...student, subSupervisor: normalized } : student,
+        ),
+      );
+
+      const path = `students/${studentId}`;
+      try {
+        await setDoc(
+          doc(db, 'students', studentId),
+          { subSupervisor: normalized },
+          { merge: true },
+        );
+        setFirestoreWarning(null);
+        return true;
+      } catch (error) {
+        if (isPermissionBlockedError(error)) {
+          setFirestoreWarning('FIRESTORE_RULES_BLOCKED');
+        }
+        handleFirestoreError(error, OperationType.UPDATE, path);
+        return false;
+      }
+    },
+    [],
+  );
+
+  const updateStudentsSubSupervisorBatch = useCallback(
+    async (updates: { studentId: string; subSupervisor: string }[]): Promise<boolean> => {
+      if (updates.length === 0) return true;
+
+      const normalizedMap = new Map<string, string>();
+      for (const item of updates) {
+        normalizedMap.set(item.studentId, item.subSupervisor.trim());
+      }
+
+      setStudents((prev) =>
+        prev.map((student) => {
+          if (!normalizedMap.has(student.id)) return student;
+          return {
+            ...student,
+            subSupervisor: normalizedMap.get(student.id) ?? '',
+          };
+        }),
+      );
+
+      try {
+        const entriesToWrite = Array.from(normalizedMap.entries());
+        const CHUNK_SIZE = 400;
+        for (let i = 0; i < entriesToWrite.length; i += CHUNK_SIZE) {
+          const batch = writeBatch(db);
+          for (const [studentId, subSupervisor] of entriesToWrite.slice(i, i + CHUNK_SIZE)) {
+            batch.set(doc(db, 'students', studentId), { subSupervisor }, { merge: true });
+          }
+          await batch.commit();
+        }
+        setFirestoreWarning(null);
+        return true;
+      } catch (error) {
+        if (isPermissionBlockedError(error)) {
+          setFirestoreWarning('FIRESTORE_RULES_BLOCKED');
+        }
+        handleFirestoreError(error, OperationType.UPDATE, 'students');
+        return false;
+      }
+    },
+    [],
+  );
+
   return {
     students,
     syncedSupervisor,
@@ -616,5 +689,7 @@ export function useFirestoreSync(currentUser: AuthUser | null) {
     retryFirestoreSync,
     submitWirdEntry,
     updateStudentTarget,
+    updateStudentSubSupervisor,
+    updateStudentsSubSupervisorBatch,
   };
 }

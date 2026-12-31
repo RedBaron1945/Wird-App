@@ -84,6 +84,8 @@ export interface StudentProfile {
   pendingTarget?: StudentTarget;
   pendingTargetEffectiveDate?: string; // YYYY-MM-DD (الأحد القادم)
   targetPolicyVersion?: string;
+  /** المشرف الفرعي المرتبط بالطالب داخل حلقة المشرف العام (نص فارغ يعني غير مرتبط صراحةً) */
+  subSupervisor?: string;
   /** نسخة للعرض فقط عند المشرف — لا تُستخدم في حساب الطالب */
   streakCurrent?: number;
   streakBest?: number;
